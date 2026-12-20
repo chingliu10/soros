@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.jsonl
+*.sqlite*
+.venv/
+venv/
+worker-data/
+.DS_Store
+*.zip
+worker.env
+engine/worker.env

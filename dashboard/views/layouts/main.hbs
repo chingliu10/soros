@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{title}} · SOROS</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+{{#if login}}
+  <main class="login-shell">{{{body}}}</main>
+{{else}}
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark">S</span><span>SOROS<small>TRADING SYSTEM</small></span></a>
+    <nav>
+      <a href="/" class="{{#if (eq page 'overview')}}selected{{/if}}"><span>◈</span> Overview</a>
+      <a href="/trades" class="{{#if (eq page 'trades')}}selected{{/if}}"><span>⇄</span> Trades</a>
+      <a href="/logs" class="{{#if (eq page 'logs')}}selected{{/if}}"><span>≡</span> Activity log</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="side-note">Sniper V1 <span class="dot"></span><br><small>XAUUSD · M15 / M5</small></div>
+    <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="button secondary full">Sign out</button></form></div>
+  </aside>
+  <main class="content">
+    <header class="topbar"><div><span class="brand-mobile">SOROS</span><h1>{{title}}</h1></div><div class="top-actions"><span class="small" id="refresh-time">{{updatedAt}}</span><a href="" class="button secondary compact">Refresh</a></div></header>
+    {{{body}}}
+  </main>
+</div>
+{{/if}}
+<script src="/assets/app.js" defer></script>
+</body></html>

@@ -1,0 +1,82 @@
+const express=require('express');
+const {engine}=require('express-handlebars');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {repository,err}=require('./store');
+function same(a,b){
+ const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));
+ return x.length===y.length&&crypto.timingSafeEqual(x,y);
+}
+const random=()=>crypto.randomBytes(32).toString('hex');
+const timeText=x=>x?new Date(x).toISOString().replace('T',' ').slice(0,19)+' UTC':'—';
+const money=x=>x==null?'—':Number(x).toFixed(2);
+const fmtEvent=e=>{const p=e.payload||{};return p.reason||p.outcome||p.action||p.side||p.message||((p.ticket!=null)?'Ticket '+p.ticket:'');};
+function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCookie=false}){
+ if(!adminUser||!adminPassword||!workerId||!workerToken)throw new Error('Admin and worker credentials must be configured.');
+ const app=express(),repo=repository(pool),sessions=new Map();
+ app.disable('x-powered-by');app.engine('hbs',engine({extname:'.hbs',defaultLayout:'main',helpers:{
+  eq:(x,y)=>x===y, json:x=>JSON.stringify(x,null,2), money,timeText,
+  statusClass:s=>['running','online','success','PROTECTION_VERIFIED','POSITION_CLOSED','STRATEGY_PASSED','SIGNAL_REPORTED'].includes(s)?'green':['paused','requested','starting','draining','ENTRY_BLOCKED','ENTRY_WINDOW_EXPIRED'].includes(s)?'amber':['error','offline','SAFETY_STOP','HALT_NEW_ENTRIES','SIGNAL_SKIPPED'].includes(s)?'red':'muted'
+ }}));
+ app.set('view engine','hbs');app.set('views',path.join(__dirname,'views'));
+ app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",'Cache-Control':'no-store'});next();});
+ app.use('/assets',express.static(path.join(__dirname,'public'),{index:false}));
+ app.use(express.json({limit:'3mb'}));app.use(express.urlencoded({extended:false,limit:'16kb'}));
+ const cookieName='soros_sid';
+ function session(req){const pair=String(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='));const id=pair?.slice(cookieName.length+1);const s=sessions.get(id);if(s&&s.expires>Date.now())return{id,...s};if(id)sessions.delete(id);return null;}
+ function auth(req,res,next){req.session=session(req);if(!req.session)return res.redirect('/login');res.locals.csrf=req.session.csrf;next();}
+ function csrf(req,res,next){if(!same(req.body.csrf,req.session.csrf))return next(err('Invalid session token. Reload the page and try again.',403));next();}
+ const limiter=new Map();
+ app.get('/login',(req,res)=>session(req)?res.redirect('/'):res.render('login',{login:true,title:'Sign in'}));
+ app.post('/login',(req,res)=>{
+  // In-memory login throttling for this single-admin deployment.
+  const key=req.ip,now=Date.now();let slot=limiter.get(key);if(!slot||slot.until<now)slot={attempts:0,until:now+600000};
+  slot.attempts++;limiter.set(key,slot);
+  if(slot.attempts>12)return res.status(429).render('login',{login:true,error:'Too many attempts. Try again later.',title:'Sign in'});
+  if(!same(req.body.username,adminUser)||!same(req.body.password,adminPassword))return res.status(401).render('login',{login:true,error:'Incorrect credentials.',title:'Sign in'});
+  limiter.delete(key);
+  const old=session(req);if(old)sessions.delete(old.id);
+  for(const [id,s] of sessions)if(s.expires<=now)sessions.delete(id);
+  const id=random();sessions.set(id,{csrf:random(),expires:now+12*3600000});
+  res.cookie(cookieName,id,{httpOnly:true,sameSite:'strict',secure:secureCookie,maxAge:12*3600000,path:'/'});res.redirect('/');
+ });
+ app.post('/logout',auth,csrf,(req,res)=>{sessions.delete(req.session.id);res.clearCookie(cookieName,{path:'/'});res.redirect('/login');});
+ app.get('/healthz',(req,res)=>res.json({status:'ok'}));
+ app.post('/api/worker/:id/heartbeat',async(req,res)=>{
+  if(req.params.id!==workerId||!same(req.get('Authorization'),'Bearer '+workerToken))throw err('Unauthorized',401);
+  res.json(await repo.heartbeat(workerId,req.body));
+ });
+ function viewData(d,req,page){
+  const workers=d.workers.map(w=>{
+   const fresh=Date.now()-new Date(w.last_seen).getTime()<30000,online=fresh&&w.online;
+   return {...w,online,stale:!fresh,statusLabel:!fresh?'offline':w.status,displaySeen:timeText(w.last_seen),accountMode:({0:'Demo',1:'Contest',2:'Real'})[w.account_mode]||'Unknown',canTrade:online&&w.algo_allowed};
+  });
+  const running=d.runs.filter(r=>r.actual_state!=='stopped');
+  const worker=workers.find(w=>w.id===workerId)||null;
+  const active=running.find(r=>r.worker_id===workerId)||null;
+  const events=d.events.map(e=>({...e,summary:fmtEvent(e),when:timeText(e.occurred_at),runShort:e.run_id.slice(0,8)}));
+  const decisions=d.decisions.map(e=>({...e,when:timeText(e.occurred_at),outcome:e.payload.outcome,stage:e.payload.stage,reason:e.payload.reason,bar:e.payload.bar_close_utc}));
+  const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
+  const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2;
+  const canStart=!!worker&&worker.online&&!active;
+  return {title:page==='trades'?'Trades':page==='logs'?'Activity log':'Overview',page,worker,workers,active,canStart,realMode,
+    demoMode,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
+    events,decisions,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
+    performance:d.performance,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
+ }
+ for(const [route,page] of [['/','overview'],['/trades','trades'],['/logs','logs']])
+  app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(),req,page)));
+ app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(),req,'overview')));
+ app.post('/runs',auth,csrf,async(req,res)=>{await repo.createRun(req.body,adminUser);res.redirect('/');});
+ app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/');});
+ app.use((req,res)=>res.status(404).send('Not found'));
+ app.use((e,req,res,next)=>{
+  const status=e.status||500;
+  if(status>=500)console.error('Request failed',e.code||e.message);
+  const message=status>=500?'Request failed. Check server logs.':e.message;
+  if(req.path.startsWith('/api/'))return res.status(status).json({error:message});
+  res.status(status).render('error',{title:'Request failed',error:message,login:!session(req),csrf:session(req)?.csrf});
+ });
+ return app;
+}
+module.exports={createApp};

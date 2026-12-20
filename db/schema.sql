@@ -1,0 +1,51 @@
+CREATE TABLE IF NOT EXISTS strategies (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS strategy_versions (
+  id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id),
+  version TEXT NOT NULL, engine_model TEXT NOT NULL, manifest JSONB NOT NULL,
+  UNIQUE(strategy_id, version)
+);
+CREATE TABLE IF NOT EXISTS workers (
+  id TEXT PRIMARY KEY, account_login TEXT, account_server TEXT, account_mode INTEGER,
+  account_currency TEXT, symbol TEXT, online BOOLEAN NOT NULL DEFAULT FALSE,
+  algo_allowed BOOLEAN NOT NULL DEFAULT FALSE, real_armed BOOLEAN NOT NULL DEFAULT FALSE,
+  balance NUMERIC, equity NUMERIC, status TEXT NOT NULL DEFAULT 'idle',
+  detail TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS bot_runs (
+  id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES workers(id),
+  strategy_version_id TEXT NOT NULL REFERENCES strategy_versions(id),
+  symbol TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('signals','demo','real')),
+  account_login TEXT NOT NULL, account_server TEXT NOT NULL, account_currency TEXT NOT NULL,
+  risk_money NUMERIC, max_lots NUMERIC, max_spread NUMERIC, max_slippage NUMERIC,
+  desired_state TEXT NOT NULL CHECK(desired_state IN ('running','paused','stopped')),
+  actual_state TEXT NOT NULL CHECK(actual_state IN ('requested','starting','running','paused','draining','stopped','error')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  detail TEXT
+);
+-- Exactly one non-drained run per worker, even with concurrent dashboard requests.
+CREATE UNIQUE INDEX IF NOT EXISTS worker_one_active_run ON bot_runs(worker_id) WHERE actual_state <> 'stopped';
+CREATE TABLE IF NOT EXISTS events (
+  event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES bot_runs(id),
+  worker_id TEXT NOT NULL REFERENCES workers(id), occurred_at TIMESTAMPTZ NOT NULL,
+  event_type TEXT NOT NULL, payload JSONB NOT NULL, received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS events_run_time ON events(run_id,occurred_at DESC);
+CREATE INDEX IF NOT EXISTS events_type_time ON events(event_type,occurred_at DESC);
+CREATE TABLE IF NOT EXISTS trades (
+  run_id TEXT NOT NULL REFERENCES bot_runs(id), ticket TEXT NOT NULL,
+  opened_at TIMESTAMPTZ, closed_at TIMESTAMPTZ, side TEXT, entry NUMERIC,
+  sl NUMERIC, tp NUMERIC, volume NUMERIC, initial_risk NUMERIC, net_profit NUMERIC,
+  currency TEXT, protection_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY(run_id,ticket)
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGSERIAL PRIMARY KEY, occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  actor TEXT NOT NULL, action TEXT NOT NULL, run_id TEXT, detail JSONB NOT NULL DEFAULT '{}'
+);
+INSERT INTO strategies(id,name,description) VALUES ('sniper','Sniper','Nested fair value gap retest') ON CONFLICT DO NOTHING;
+INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
+VALUES ('sniper_v1','sniper','1','FULL_NESTED_ASYMMETRIC_V1',
+'{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"setup":"M15","entry":"M5","sell_confirmation":["H1","H4"],"reward_risk":2,"max_hours":8,"cutoff_utc":"20:45"}')
+ON CONFLICT DO NOTHING;

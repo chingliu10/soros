@@ -1,0 +1,10 @@
+<section class="login-card">
+  <div class="brand"><span class="brand-mark">S</span><span>SOROS<small>TRADING SYSTEM</small></span></div>
+  <h1>Sign in</h1><p class="muted-text">Access your trading control panel.</p>
+  {{#if error}}<div class="notice danger">{{error}}</div>{{/if}}
+  <form method="post" action="/login" class="form-grid">
+    <label>Username<input name="username" required autocomplete="username"></label>
+    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="button primary full">Sign in</button>
+  </form>
+</section>

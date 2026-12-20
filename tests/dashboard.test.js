@@ -1,0 +1,76 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {newDb}=require('pg-mem');
+const request=require('supertest');
+const {createApp}=require('../dashboard/app');
+const {normalizeRun}=require('../dashboard/store');
+const token='test-worker-token-with-more-than-32-characters';
+const account={login:'1234',server:'Test-Demo',mode:0,currency:'USD',balance:1000,equity:1000};
+const setup=()=>{
+ const mem=newDb();mem.public.none(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+ const {Pool}=mem.adapters.createPg(),pool=new Pool();
+ const app=createApp({pool,adminUser:'admin',adminPassword:'test-password-only',workerId:'mt5-01',workerToken:token});
+ return {app,pool};
+};
+async function login(app){
+ const a=request.agent(app);
+ await a.post('/login').type('form').send({username:'admin',password:'test-password-only'}).expect(302);
+ const page=await a.get('/').expect(200);
+ const csrf=page.text.match(/name="csrf" value="([a-f0-9]+)"/)[1];
+ return {a,csrf};
+}
+const heartbeat=(app,body)=>request(app).post('/api/worker/mt5-01/heartbeat').set('Authorization','Bearer '+token).send(body);
+const online={account,symbol:'XAUUSDm',online:true,algo_allowed:true,real_armed:false,status:'idle',events:[]};
+test('account gates and signs-only defaults',()=>{
+ const w={online:true,last_seen:new Date(),account_login:'1234',account_server:'Test-Demo',account_mode:0,account_currency:'USD',symbol:'XAUUSDm',algo_allowed:true,real_armed:false};
+ const b={strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'signals'};
+ assert.equal(normalizeRun(b,w).risk_money,null);
+ assert.throws(()=>normalizeRun({...b,mode:'real'},w),/not locally armed/);
+ assert.throws(()=>normalizeRun({...b,symbol:'EURUSD'},w),/Only Sniper/);
+ assert.throws(()=>normalizeRun({...b,mode:'demo'},w),/positive/);
+ assert.throws(()=>normalizeRun(b,{...w,last_seen:new Date(0)}),/online/);
+ const real={...w,account_mode:2,real_armed:true};
+ const risk={risk_money:10,max_lots:.01,max_spread:.5,max_slippage:.1};
+ assert.throws(()=>normalizeRun({...b,...risk,mode:'real'},real),/exact live/);
+ assert.equal(normalizeRun({...b,...risk,mode:'real',confirm_real:'LIVE 1234 Test-Demo'},real).mode,'real');
+});
+test('private pages, worker auth, csrf, run lifecycle and exactly-once telemetry',async()=>{
+ const {app,pool}=setup();
+ try{
+  await request(app).get('/').expect(302);
+  await request(app).post('/api/worker/mt5-01/heartbeat').send(online).expect(401);
+  await heartbeat(app,online).expect(200);
+  const {a,csrf}=await login(app);
+  const base={csrf,worker_id:'mt5-01',strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'demo',risk_money:'10',max_lots:'.01',max_spread:'.5',max_slippage:'.1'};
+  await a.post('/runs').type('form').send({...base,csrf:'bad'}).expect(403);
+  await a.post('/runs').type('form').send(base).expect(302);
+  const first=(await heartbeat(app,online).expect(200)).body.run;
+  assert.equal(first.desired_state,'running');assert.equal(first.account_login,'1234');
+  await a.post('/runs').type('form').send(base).expect(409);
+  const at=new Date().toISOString();
+  const events=[
+    {id:'a'.repeat(64),run_id:first.id,payload:{utc:at,event:'FILL_CONFIRMED',ticket:7,side:'BUY',actual_entry:2000,stop:1998,target:2004,volume:.01,estimated_risk:2,currency:'USD'}},
+    {id:'b'.repeat(64),run_id:first.id,payload:{utc:at,event:'PROTECTION_VERIFIED',ticket:7,sl:1998,tp:2004}},
+    {id:'c'.repeat(64),run_id:first.id,payload:{utc:at,event:'BAR_DECISION',outcome:'NO_SIGNAL',stage:'NO_NESTED_SIGNAL'}},
+    {id:'d'.repeat(64),run_id:first.id,payload:{utc:at,event:'POSITION_CLOSED',ticket:7,net_account_currency:3.9,currency:'USD',initial_estimated_risk:2}}
+  ];
+  const runReport={id:first.id,state:'running'};
+  const eventResponse=await heartbeat(app,{...online,run:runReport,events}).expect(200);
+  assert.equal(eventResponse.body.accepted,4);
+  await heartbeat(app,{...online,run:runReport,events}).expect(200);
+  assert.equal((await pool.query('SELECT * FROM events')).rowCount,4);
+  const t=(await pool.query('SELECT * FROM trades')).rows[0];assert.equal(Number(t.net_profit),3.9);assert.equal(t.protection_verified,true);
+  const trades=await a.get('/trades').expect(200);assert.match(trades.text,/3.9/);
+  const logs=await a.get('/logs').expect(200);assert.match(logs.text,/NO_SIGNAL/);
+  await a.post('/runs/'+first.id+'/state').type('form').send({csrf,desired_state:'paused'}).expect(302);
+  assert.equal((await heartbeat(app,online)).body.run.desired_state,'paused');
+  await a.post('/runs/'+first.id+'/state').type('form').send({csrf,desired_state:'stopped'}).expect(302);
+  assert.equal((await heartbeat(app,{...online,run:{id:first.id,state:'stopped',drained:false}})).body.run.desired_state,'stopped');
+  assert.equal((await heartbeat(app,{...online,run:{id:first.id,state:'stopped',drained:true}})).body.run,null);
+  await a.post('/runs').type('form').send({...base,mode:'signals'}).expect(302);
+  const second=(await heartbeat(app,online)).body.run;assert.notEqual(second.id,first.id);
+  await heartbeat(app,{...online,events:[{...events[0],run_id:'foreign'}]}).expect(403);
+ }finally{await pool.end();}
+});

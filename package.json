@@ -1,0 +1,20 @@
+{
+  "name": "soros-trading-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private MT5 research and execution control plane",
+  "scripts": {
+    "start": "node dashboard/server.js",
+    "migrate": "node db/migrate.js",
+    "test": "node --test tests/dashboard.test.js",
+    "test:engine": "cd engine && python -m unittest discover -s tests -v"
+  },
+  "engines": {"node": ">=20"},
+  "dependencies": {
+    "express": "^5.1.0",
+    "express-handlebars": "^8.0.1",
+    "pg": "^8.16.0",
+    "dotenv": "^16.5.0"
+  },
+  "devDependencies": {"pg-mem": "^3.0.5", "supertest": "^7.1.0"}
+}
