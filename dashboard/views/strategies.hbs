@@ -7,16 +7,17 @@
       <div><dt>Maximum hold</dt><dd>8 hours</dd></div><div><dt>Daily cutoff</dt><dd>20:45 UTC</dd></div>
     </dl>
     <p class="notice">The existing worker supports this version. Actual broker execution still requires staged verification.</p>
-    <a href="/#bot-control" class="button secondary">Open bot controls</a>
+    <a href="/?worker={{selectedWorkerId}}#bot-control" class="button secondary">Open bot controls</a>
   </article>
   <article class="panel strategy-profile">
-    <div class="panel-head"><div><h2>Lowkey Pyramid V1</h2><p>Frozen Model B · C2_FRESH</p></div><span class="badge amber">Research only</span></div>
+    <div class="panel-head"><div><h2>Lowkey Pyramid V1</h2><p>Frozen Model B · C2_FRESH</p></div><span class="badge amber">Signals only</span></div>
     <dl class="profile-details details">
       <div><dt>Instrument</dt><dd>Gold (XAUUSD)</dd></div><div><dt>Context / confirmation</dt><dd>H1 / H4 · M3</dd></div>
       <div><dt>Entry model</dt><dd>50% + one 50% risk allocation</dd></div><div><dt>Exit model</dt><dd>Basket break-even · 2R target</dd></div>
       <div><dt>Maximum hold</dt><dd>8 hours</dd></div><div><dt>Historical cost stress</dt><dd>0.05R / deployed risk</dd></div>
     </dl>
-    <div class="strategy-checklist"><div><span>Historical backtest</span><span class="badge green">Research complete</span></div><div><span>Signal monitor</span><span class="badge amber">Forward test pending</span></div><div><span>Demo execution worker</span><span class="badge muted">Not integrated</span></div></div>
-    <p class="notice">Lowkey is visible for planning only. It cannot be started from the dashboard, and historical results do not establish live profitability.</p>
+    <div class="strategy-checklist"><div><span>Historical backtest</span><span class="badge green">Research complete</span></div><div><span>Managed signal monitor</span><span class="badge amber">Forward test pending</span></div><div><span>Demo execution worker</span><span class="badge muted">Not integrated</span></div></div>
+    <p class="notice">Lowkey can run from the dashboard in read-only signals mode on an assigned demo account. It cannot submit orders. Historical results do not establish live profitability.</p>
+  <a href="/?worker={{selectedWorkerId}}#bot-control" class="button secondary">Open signal controls</a>
   </article>
 </section>

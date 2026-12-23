@@ -121,11 +121,13 @@ class Agent:
                 (run['mode']=='signals' or (run['mode']=='demo' and self.account.get('mode')==0) or
                  (run['mode']=='real' and real_arm(self.account))))
     def launch(self,run):
-        load_strategy(run['strategy_version_id'])
+        strategy=load_strategy(run['strategy_version_id'])
+        if getattr(strategy,'SIGNALS_ONLY',False) and (run['mode']!='signals' or self.account.get('mode')!=0):
+            raise ValueError('Lowkey supports read-only demo-account signal monitoring only')
         if run['symbol']!=self.symbol or run['mode'] not in ('signals','demo','real'):raise ValueError('Unsupported worker symbol or mode')
         if not self.account_matches(run):raise RuntimeError('Worker account identity or execution mode mismatch')
         c,t,out=self.paths(run);self.lease('PAUSE')
-        cmd=[sys.executable,'-m','soros_engine.runtime','--strategy',run['strategy_version_id'],'--mode',run['mode'],
+        cmd=[sys.executable,'-m',getattr(strategy,'RUNNER_MODULE','soros_engine.runtime'),'--strategy',run['strategy_version_id'],'--mode',run['mode'],
              '--symbol',run['symbol'],'--account',run['account_login'],'--server',run['account_server'],
              '--run-id',run['id'],'--control-file',str(c),'--telemetry-file',str(t)]
         if self.terminal:cmd+=['--terminal',self.terminal]

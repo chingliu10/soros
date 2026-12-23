@@ -8,10 +8,10 @@ const {createApp}=require('../dashboard/app');
 const {normalizeRun}=require('../dashboard/store');
 const token='test-worker-token-with-more-than-32-characters';
 const account={login:'1234',server:'Test-Demo',mode:0,currency:'USD',balance:1000,equity:1000};
-const setup=()=>{
+const setup=(extraWorkers={})=>{
  const mem=newDb();mem.public.none(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
  const {Pool}=mem.adapters.createPg(),pool=new Pool();
- const app=createApp({pool,adminUser:'admin',adminPassword:'test-password-only',workerId:'mt5-01',workerToken:token});
+ const app=createApp({pool,adminUser:'admin',adminPassword:'test-password-only',workerId:'mt5-01',workerToken:token,extraWorkers});
  return {app,pool};
 };
 async function login(app){
@@ -28,7 +28,7 @@ test('account gates and signs-only defaults',()=>{
  const b={strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'signals'};
  assert.equal(normalizeRun(b,w).risk_money,null);
  assert.throws(()=>normalizeRun({...b,mode:'real'},w),/not locally armed/);
- assert.throws(()=>normalizeRun({...b,symbol:'EURUSD'},w),/Only Sniper/);
+ assert.throws(()=>normalizeRun({...b,symbol:'EURUSD'},w),/supported gold symbol/);
  assert.throws(()=>normalizeRun({...b,mode:'demo'},w),/positive/);
  assert.throws(()=>normalizeRun(b,{...w,last_seen:new Date(0)}),/online/);
  const real={...w,account_mode:2,real_armed:true};
@@ -83,11 +83,11 @@ test('strategy catalogue is private and Lowkey remains non-executable',async()=>
   const {a,csrf}=await login(app);
   const catalog=await a.get('/strategies').expect(200);
   assert.match(catalog.text,/Lowkey Pyramid V1/);
-  assert.match(catalog.text,/Research only/);
+  assert.match(catalog.text,/Signals only/);
   assert.match(catalog.text,/Not integrated/);
   const overview=await a.get('/').expect(200);
-  assert.match(overview.text,/value="lowkey_v1" disabled/);
-  await a.post('/runs').type('form').send({csrf,worker_id:'mt5-01',strategy_version_id:'lowkey_v1',symbol:'XAUUSDm',mode:'signals'}).expect(400);
+  assert.match(overview.text,/value="lowkey_v1"[^>]*>Lowkey Pyramid V1 · Signals only/);
+  await a.post('/runs').type('form').send({csrf,worker_id:'mt5-01',strategy_version_id:'lowkey_v1',symbol:'XAUUSDm',mode:'demo'}).expect(409);
   assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
  }finally{await pool.end();}
 });
@@ -120,5 +120,40 @@ test('live positions and account analytics distinguish empty, unavailable and ac
   assert.equal(data.samples.length,1);assert.equal(data.samples[0].equity,200);
   await heartbeat(app,{...online,online:false,account:{...sample,login:'5678'}}).expect(200);
   page=await a.get('/positions').expect(200);assert.match(page.text,/No current position snapshot/);
+ }finally{await pool.end();}
+});
+
+test('enrolled workers run different strategy signals in parallel, with isolated commands',async()=>{
+ const secondToken='second-test-worker-token-unique-32-plus';
+ const {app,pool}=setup({'mt5-02':secondToken});
+ const hb2=body=>request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+secondToken).send(body);
+ try{
+  await heartbeat(app,online).expect(200);
+  await request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+token).send(online).expect(401);
+  await hb2(online).expect(200);
+  const {a,csrf}=await login(app);
+  const first={csrf,worker_id:'mt5-01',strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'signals'};
+  const second={...first,worker_id:'mt5-02',strategy_version_id:'lowkey_v1'};
+  await a.post('/runs').type('form').send(first).expect(302);
+  await a.post('/runs').type('form').send({...second,strategy_version_id:'sniper_v1'}).expect(409);
+  await a.post('/runs').type('form').send({...second,mode:'demo'}).expect(409);
+  await a.post('/runs').type('form').send(second).expect(302);
+  const r1=(await heartbeat(app,online).expect(200)).body.run;
+  const r2=(await hb2(online).expect(200)).body.run;
+  assert.equal(r1.strategy_version_id,'sniper_v1');assert.equal(r2.strategy_version_id,'lowkey_v1');assert.notEqual(r1.id,r2.id);
+  const d=(await a.get('/api/dashboard?worker=mt5-02').expect(200)).body;
+  assert.equal(d.activeCount,2);assert.equal(d.worker.id,'mt5-02');assert.equal(d.active.id,r2.id);
+  await a.post('/runs/'+r2.id+'/state').type('form').send({csrf,desired_state:'paused',selected_worker:'mt5-02'}).expect(302);
+  assert.equal((await heartbeat(app,online).expect(200)).body.run.desired_state,'running');
+  assert.equal((await hb2(online).expect(200)).body.run.desired_state,'paused');
+  await a.post('/runs/'+r2.id+'/state').type('form').send({csrf,desired_state:'stopped',selected_worker:'mt5-02'}).expect(302);
+  await hb2({...online,run:{id:r2.id,state:'stopped',drained:true}}).expect(200);
+  await a.post('/runs/'+r1.id+'/state').type('form').send({csrf,desired_state:'stopped'}).expect(302);
+  await heartbeat(app,{...online,run:{id:r1.id,state:'stopped',drained:true}}).expect(200);
+  const limits={risk_money:'10',max_lots:'.01',max_spread:'.5',max_slippage:'.1'};
+  await a.post('/runs').type('form').send({...first,mode:'demo',...limits}).expect(302);
+  await a.post('/runs').type('form').send({...first,worker_id:'mt5-02',mode:'demo',...limits}).expect(409);
+  await hb2({...online,account:{...account,login:'5678'}}).expect(200);
+  await a.post('/runs').type('form').send({...first,worker_id:'mt5-02',mode:'demo',...limits}).expect(302);
  }finally{await pool.end();}
 });

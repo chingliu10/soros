@@ -13,18 +13,18 @@
   <aside class="sidebar">
     <a class="brand" href="/"><span class="brand-mark">S</span><span>SOROS<small>TRADING SYSTEM</small></span></a>
     <nav>
-      <a href="/" class="{{#if (eq page 'overview')}}selected{{/if}}"><span>◈</span> Overview</a>
-      <a href="/strategies" class="{{#if (eq page 'strategies')}}selected{{/if}}"><span>▤</span> Strategies</a>
-      <a href="/positions" class="{{#if (eq page 'positions')}}selected{{/if}}"><span>◉</span> Positions</a>
-      <a href="/trades" class="{{#if (eq page 'trades')}}selected{{/if}}"><span>⇄</span> Trades</a>
-      <a href="/analytics" class="{{#if (eq page 'analytics')}}selected{{/if}}"><span>▥</span> Analytics</a>
-      <a href="/logs" class="{{#if (eq page 'logs')}}selected{{/if}}"><span>≡</span> Activity log</a>
+      <a href="/?worker={{selectedWorkerId}}" class="{{#if (eq page 'overview')}}selected{{/if}}"><span>◈</span> Overview</a>
+      <a href="/strategies?worker={{selectedWorkerId}}" class="{{#if (eq page 'strategies')}}selected{{/if}}"><span>▤</span> Strategies</a>
+      <a href="/positions?worker={{selectedWorkerId}}" class="{{#if (eq page 'positions')}}selected{{/if}}"><span>◉</span> Positions</a>
+      <a href="/trades?worker={{selectedWorkerId}}" class="{{#if (eq page 'trades')}}selected{{/if}}"><span>⇄</span> Trades</a>
+      <a href="/analytics?worker={{selectedWorkerId}}" class="{{#if (eq page 'analytics')}}selected{{/if}}"><span>▥</span> Analytics</a>
+      <a href="/logs?worker={{selectedWorkerId}}" class="{{#if (eq page 'logs')}}selected{{/if}}"><span>≡</span> Activity log</a>
     </nav>
     <div class="sidebar-bottom">
     <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="button secondary full">Sign out</button></form></div>
   </aside>
   <main class="content">
-    <header class="topbar"><div><span class="brand-mobile">SOROS</span><h1>{{title}}</h1></div><div class="top-actions"><span class="small" id="refresh-time">{{updatedAt}}</span><a href="" class="button secondary compact">Refresh</a></div></header>
+    <header class="topbar"><div><span class="brand-mobile">SOROS</span><h1>{{title}}</h1></div><div class="top-actions">{{#if workerChoices}}<form action="{{currentPath}}" method="get" class="worker-picker"><label class="sr-only" for="worker-picker">Worker</label><select id="worker-picker" name="worker">{{#each workerChoices}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{id}}</option>{{/each}}</select><button class="button secondary compact">View</button></form>{{/if}}<span class="small" id="refresh-time">{{updatedAt}}</span><a href="" class="button secondary compact">Refresh</a></div></header>
     {{{body}}}
   </main>
 </div>

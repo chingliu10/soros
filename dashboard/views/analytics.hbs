@@ -10,7 +10,7 @@
 <p class="small">{{sampleStart}} — {{sampleEnd}}</p>
 {{else}}<div class="empty-state">No historical account observations yet. Keep the connected worker running to collect them.</div>{{/if}}
 </section>
-<section class="panel spaced" id="strategy-performance"><div class="panel-head"><div><h2>Strategy performance</h2><p>Closed SOROS-recorded positions; results are separated by strategy, execution mode and currency.</p></div></div>
-<div class="table-scroll"><table><thead><tr><th>Strategy</th><th>Mode</th><th>Currency</th><th>Closed trades</th><th>Profitable trades</th><th>Win rate</th><th>Net P/L</th></tr></thead><tbody>
-{{#each performance}}<tr><td>{{strategy_version_id}}</td><td>{{mode}}</td><td>{{currency}}</td><td>{{trades}}</td><td>{{wins}}</td><td>{{winRate}}</td><td>{{money net}}</td></tr>{{else}}<tr><td colspan="7" class="empty">No closed trades reported by SOROS yet.</td></tr>{{/each}}
+<section class="panel spaced" id="strategy-performance"><div class="panel-head"><div><h2>Strategy performance</h2><p>Closed SOROS-recorded positions; results are separated by strategy, broker account, execution mode and currency.</p></div></div>
+<div class="table-scroll"><table><thead><tr><th>Strategy</th><th>Account</th><th>Mode</th><th>Currency</th><th>Closed trades</th><th>Profitable trades</th><th>Win rate</th><th>Net P/L</th></tr></thead><tbody>
+{{#each performance}}<tr><td>{{strategy_version_id}}</td><td>{{account_login}} · {{account_server}}</td><td>{{mode}}</td><td>{{currency}}</td><td>{{trades}}</td><td>{{wins}}</td><td>{{winRate}}</td><td>{{money net}}</td></tr>{{else}}<tr><td colspan="8" class="empty">No closed trades reported by SOROS yet.</td></tr>{{/each}}
 </tbody></table></div></section>

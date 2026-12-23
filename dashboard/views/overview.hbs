@@ -8,13 +8,16 @@
   <div class="metric"><span>Account balance</span><strong>{{money worker.balance}} <small>{{worker.account_currency}}</small></strong><div>Broker-reported</div></div>
   <div class="metric"><span>Equity</span><strong>{{money worker.equity}}</strong><div>{{worker.account_currency}}</div></div>
   <div class="metric"><span>Floating P/L</span><strong>{{money floatingProfit}} <small>{{worker.account_currency}}</small></strong><div>{{#if live}}Account-reported{{else}}Awaiting account snapshot{{/if}}</div></div>
-  <a href="/positions" class="metric metric-link"><span>Open positions</span><strong>{{#if positionsReady}}{{positionCount}}{{else}}—{{/if}}</strong><div>All account positions · View</div></a>
+  <a href="/positions?worker={{selectedWorkerId}}" class="metric metric-link"><span>Open positions</span><strong>{{#if positionsReady}}{{positionCount}}{{else}}—{{/if}}</strong><div>All account positions · View</div></a>
   <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Non-stopped runs</div></div>
-  <a href="/trades" class="metric metric-link"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records · View</div></a>
+  <a href="/trades?worker={{selectedWorkerId}}" class="metric metric-link"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records · View</div></a>
 </div>
-<div class="main-grid">
+<section class="panel worker-list-panel" id="worker-list"><div class="panel-head"><div><h2>Enrolled workers</h2><p>One independent run per worker. Account metrics and bot controls refer to the selected worker.</p></div></div>
+<div class="table-scroll"><table><thead><tr><th>Worker</th><th>Connection</th><th>Account / broker</th><th>Instrument</th><th>Run</th><th>State</th></tr></thead><tbody>{{#each workerChoices}}<tr><td><a class="worker-link" href="/?worker={{id}}">{{id}}{{#if selected}} · Selected{{/if}}</a></td><td>{{#if online}}<span class="badge green">Online</span>{{else}}<span class="badge red">Offline</span>{{/if}}</td><td>{{account}} {{server}}</td><td>{{symbol}}</td><td>{{run}}</td><td><span class="badge {{statusClass state}}">{{state}}</span></td></tr>{{/each}}</tbody></table></div>
+</section>
+<div class="main-grid spaced">
   <section class="panel" id="bot-control" data-state-key="{{worker.online}}:{{worker.canTrade}}:{{active.id}}:{{active.actual_state}}:{{active.desired_state}}">
-    <div class="panel-head"><div><h2>Bot control</h2><p>Choose a reviewed strategy and execution mode.</p></div><a class="button secondary compact" href="/strategies">Strategies</a></div>
+    <div class="panel-head"><div><h2>Bot control</h2><p>Choose a reviewed strategy and execution mode.</p></div><a class="button secondary compact" href="/strategies?worker={{selectedWorkerId}}">Strategies</a></div>
     {{#if active}}
     <div class="active-card">
       <div class="between"><h3>{{active.symbol}} / {{active.strategy_version_id}}</h3><span class="badge {{statusClass active.actual_state}}">{{active.actual_state}}</span></div>
@@ -24,21 +27,21 @@
       <div class="actions">
         {{#if (eq active.desired_state 'paused')}}
         <form method="post" action="/runs/{{active.id}}/state" class="resume-form">
-          <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="desired_state" value="running">
+          <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="selected_worker" value="{{selectedWorkerId}}"><input type="hidden" name="desired_state" value="running">
           {{#if (eq active.mode 'real')}}<label>Type LIVE {{active.account_login}} {{active.account_server}}<input name="confirm_real" required autocomplete="off"></label>{{/if}}
           <button class="button primary">Resume entries</button>
         </form>
         {{else}}
-        <form method="post" action="/runs/{{active.id}}/state"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="desired_state" value="paused"><button class="button secondary">Pause entries</button></form>
+        <form method="post" action="/runs/{{active.id}}/state"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="selected_worker" value="{{selectedWorkerId}}"><input type="hidden" name="desired_state" value="paused"><button class="button secondary">Pause entries</button></form>
         {{/if}}
-        <form method="post" action="/runs/{{active.id}}/state" data-confirm="Stop new entries and drain the run? Existing positions remain managed."><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="desired_state" value="stopped"><button class="button danger">Drain & stop</button></form>
+        <form method="post" action="/runs/{{active.id}}/state" data-confirm="Stop new entries and drain the run? Existing positions remain managed."><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="selected_worker" value="{{selectedWorkerId}}"><input type="hidden" name="desired_state" value="stopped"><button class="button danger">Drain & stop</button></form>
       </div>{{/if}}
     </div>
     {{else}}
       {{#unless canStart}}<div class="notice">Connect MT5 and the worker before starting a run.</div>{{/unless}}
       <form method="post" action="/runs" id="start-form" class="form-grid" {{#if canStart}} {{else}}data-disabled="true"{{/if}}>
         <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker_id" value="{{worker.id}}">
-        <div class="two"><label>Strategy<select name="strategy_version_id"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" disabled>Lowkey Pyramid V1 · Research only</option></select></label>
+        <div class="two"><label>Strategy<select name="strategy_version_id" id="strategy-select"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Lowkey Pyramid V1 · Signals only</option></select></label>
         <label>Instrument<select name="symbol"><option value="XAUUSD">XAUUSD</option><option value="XAUUSDm" selected>XAUUSDm</option><option value="XAUUSDc">XAUUSDc</option></select></label></div>
         <label>Execution mode<select name="mode" id="mode"><option value="signals">Signals only — no orders</option><option value="demo" {{#unless demoMode}}disabled{{/unless}}>Demo execution</option>{{#if realMode}}<option value="real">Real execution</option>{{/if}}</select></label>
         <div id="risk-fields" class="two hidden">
@@ -53,16 +56,16 @@
     {{/if}}
   </section>
   <section class="panel" aria-labelledby="registry-heading">
-    <div class="panel-head"><div><h2 id="registry-heading">Strategies</h2><p>Available models and research status</p></div><a class="button secondary compact" href="/strategies">View all</a></div>
+    <div class="panel-head"><div><h2 id="registry-heading">Strategies</h2><p>Available models and research status</p></div><a class="button secondary compact" href="/strategies?worker={{selectedWorkerId}}">View all</a></div>
     <div class="strategy-list">
       <article class="strategy-card strategy-summary"><div class="between"><h3>Sniper V1</h3><span class="badge green">Installed</span></div><p>Nested FVG retest · XAUUSD</p><div class="strategy-tags"><span>M15 / M5</span><span>Structural SL · 2R TP</span></div></article>
-      <article class="strategy-card strategy-summary"><div class="between"><h3>Lowkey Pyramid V1</h3><span class="badge amber">Research only</span></div><p>Fresh H1/H4 zones · M3 sweep and shift</p><div class="strategy-tags"><span>Model B</span><span>One add · Basket BE</span></div><p class="strategy-note">Signal monitor available separately. Execution is not yet integrated.</p></article>
+      <article class="strategy-card strategy-summary"><div class="between"><h3>Lowkey Pyramid V1</h3><span class="badge amber">Signals only</span></div><p>Fresh H1/H4 zones · M3 sweep and shift</p><div class="strategy-tags"><span>Model B</span><span>One add · Basket BE</span></div><p class="strategy-note">Dashboard signal monitoring on demo accounts. Execution is not yet integrated.</p></article>
     </div>
   </section>
 </div>
 <section class="panel spaced" id="recent-activity">
-<div class="panel-head"><div><h2>Recent activity</h2><p>Events received from the trading engine</p></div><a class="button secondary compact" href="/logs">View all logs</a></div>
+<div class="panel-head"><div><h2>Recent activity</h2><p>Events received from the trading engine</p></div><a class="button secondary compact" href="/logs?worker={{selectedWorkerId}}">View all logs</a></div>
 <div class="table-scroll"><table><thead><tr><th>Time (UTC)</th><th>Event</th><th>Details</th><th>Run</th></tr></thead><tbody>
 {{#each events}}<tr><td class="nowrap">{{when}}</td><td><span class="badge {{statusClass event_type}}">{{event_type}}</span></td><td>{{summary}}</td><td>{{runShort}}</td></tr>{{else}}<tr><td colspan="4" class="empty">No trading events yet. Start the worker and a bot run.</td></tr>{{/each}}</tbody></table></div>
 </section>
-<section class="panel spaced" id="run-history"><div class="panel-head"><h2>Run history</h2></div><div class="table-scroll"><table><thead><tr><th>Run</th><th>Strategy</th><th>Symbol</th><th>Mode</th><th>Desired</th><th>Actual</th><th>Created</th></tr></thead><tbody>{{#each runs}}<tr><td>{{short}}</td><td>{{strategy_version_id}}</td><td>{{symbol}}</td><td>{{mode}}</td><td>{{desired_state}}</td><td><span class="badge {{statusClass actual_state}}">{{actual_state}}</span></td><td>{{created}}</td></tr>{{else}}<tr><td colspan="7" class="empty">No runs created.</td></tr>{{/each}}</tbody></table></div></section>
+<section class="panel spaced" id="run-history"><div class="panel-head"><h2>Run history</h2></div><div class="table-scroll"><table><thead><tr><th>Run</th><th>Worker</th><th>Strategy</th><th>Symbol</th><th>Mode</th><th>Desired</th><th>Actual</th><th>Created</th></tr></thead><tbody>{{#each runs}}<tr><td>{{short}}</td><td>{{worker_id}}</td><td>{{strategy_version_id}}</td><td>{{symbol}}</td><td>{{mode}}</td><td>{{desired_state}}</td><td><span class="badge {{statusClass actual_state}}">{{actual_state}}</span></td><td>{{created}}</td></tr>{{else}}<tr><td colspan="8" class="empty">No runs created.</td></tr>{{/each}}</tbody></table></div></section>

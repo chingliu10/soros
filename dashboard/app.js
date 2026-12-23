@@ -11,8 +11,16 @@ const random=()=>crypto.randomBytes(32).toString('hex');
 const timeText=x=>x?new Date(x).toISOString().replace('T',' ').slice(0,19)+' UTC':'—';
 const money=x=>x==null?'—':Number(x).toFixed(2);
 const fmtEvent=e=>{const p=e.payload||{};return p.reason||p.outcome||p.action||p.side||p.message||((p.ticket!=null)?'Ticket '+p.ticket:'');};
-function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCookie=false}){
+function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorkers={},secureCookie=false}){
  if(!adminUser||!adminPassword||!workerId||!workerToken)throw new Error('Admin and worker credentials must be configured.');
+ const enrolled=new Map([[workerId,workerToken]]);
+ if(Object.keys(extraWorkers).length>7)throw new Error('At most eight workers may be enrolled');
+ for(const [id,token] of Object.entries(extraWorkers)){
+  if(enrolled.has(id)||!/^[a-zA-Z0-9_-]{1,50}$/.test(id)||typeof token!=='string'||token.length<32||token.includes('REPLACE_')||[...enrolled.values()].includes(token))
+   throw new Error('Configure a unique additional worker ID and token of at least 32 characters');
+  enrolled.set(id,token);
+ }
+ function selectedWorker(value){return typeof value==='string'&&enrolled.has(value)?value:workerId;}
  const app=express(),repo=repository(pool),sessions=new Map();
  app.disable('x-powered-by');app.engine('hbs',engine({extname:'.hbs',defaultLayout:'main',helpers:{
   eq:(x,y)=>x===y, json:x=>JSON.stringify(x,null,2), money,timeText,
@@ -43,20 +51,23 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCook
  app.post('/logout',auth,csrf,(req,res)=>{sessions.delete(req.session.id);res.clearCookie(cookieName,{path:'/'});res.redirect('/login');});
  app.get('/healthz',(req,res)=>res.json({status:'ok'}));
  app.post('/api/worker/:id/heartbeat',async(req,res)=>{
-  if(req.params.id!==workerId||!same(req.get('Authorization'),'Bearer '+workerToken))throw err('Unauthorized',401);
-  res.json(await repo.heartbeat(workerId,req.body));
+  if(!enrolled.has(req.params.id)||!same(req.get('Authorization'),'Bearer '+enrolled.get(req.params.id)))throw err('Unauthorized',401);
+  res.json(await repo.heartbeat(req.params.id,req.body));
  });
  function viewData(d,req,page){
-  const workers=d.workers.map(w=>{
+  const chosen=selectedWorker(req.query.worker);
+  const workers=d.workers.filter(w=>enrolled.has(w.id)).map(w=>{
    const fresh=Date.now()-new Date(w.last_seen).getTime()<30000,online=fresh&&w.online;
    return {...w,online,stale:!fresh,statusLabel:!fresh?'offline':w.status,displaySeen:timeText(w.last_seen),accountMode:({0:'Demo',1:'Contest',2:'Real'})[w.account_mode]||'Unknown',canTrade:online&&w.algo_allowed};
   });
   const running=d.runs.filter(r=>r.actual_state!=='stopped');
-  const worker=workers.find(w=>w.id===workerId)||null;
-  const active=running.find(r=>r.worker_id===workerId)||null;
+  const worker=workers.find(w=>w.id===chosen)||null;
+  const active=running.find(r=>r.worker_id===chosen)||null;
+  const workerChoices=[...enrolled.keys()].map(id=>{const w=workers.find(x=>x.id===id),r=running.find(x=>x.worker_id===id);return {id,selected:id===chosen,online:!!w?.online,account:w?.accountMode,server:w?.account_server,symbol:w?.symbol,run:r?.strategy_version_id,state:r?.actual_state||'idle'};});
   const events=d.events.map(e=>({...e,summary:fmtEvent(e),when:timeText(e.occurred_at),runShort:e.run_id.slice(0,8)}));
   const decisions=d.decisions.map(e=>({...e,when:timeText(e.occurred_at),outcome:e.payload.outcome,stage:e.payload.stage,reason:e.payload.reason,bar:e.payload.bar_close_utc}));
   const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
+  const lowkeyMode=!!worker&&worker.account_mode===0;
   const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2;
   const canStart=!!worker&&worker.online&&!active;
   const snap=d.snapshot;
@@ -66,15 +77,15 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCook
   const samples=(d.samples||[]).map(s=>({time:new Date(s.sample_time).getTime(),balance:Number(s.balance),equity:Number(s.equity)})).filter(s=>Number.isFinite(s.time)&&Number.isFinite(s.balance)&&Number.isFinite(s.equity));
   const performance=d.performance.map(p=>({...p,winRate:Number(p.trades)>0?(100*Number(p.wins)/Number(p.trades)).toFixed(1)+'%':'—'}));
   return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies',positions:'Live positions',analytics:'Analytics'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
-    demoMode,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
+    demoMode,lowkeyMode,workerChoices,selectedWorkerId:chosen,currentPath:req.path,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
     events,decisions,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
     performance,live,positionsReady,livePositions,positionsTruncated:positionsReady&&snap.position_count>livePositions.length,positionCount:positionsReady?snap.position_count:null,floatingProfit:live?snap.floating_profit:null,snapshotTime:live?timeText(snap.observed_at):null,samples,sampleCount:samples.length,sampleStart:samples.length?timeText(samples[0].time):null,sampleEnd:samples.length?timeText(samples[samples.length-1].time):null,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
  }
  for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/positions','positions'],['/trades','trades'],['/analytics','analytics'],['/logs','logs']])
-  app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(workerId),req,page)));
- app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(workerId),req,'overview')));
- app.post('/runs',auth,csrf,async(req,res)=>{await repo.createRun(req.body,adminUser);res.redirect('/');});
- app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/');});
+  app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,page)));
+ app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,'overview')));
+ app.post('/runs',auth,csrf,async(req,res)=>{if(!enrolled.has(req.body.worker_id))throw err('Unknown or unenrolled worker',400);await repo.createRun(req.body,adminUser);res.redirect('/?worker='+encodeURIComponent(req.body.worker_id));});
+ app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));});
  app.use((req,res)=>res.status(404).send('Not found'));
  app.use((e,req,res,next)=>{
   const status=e.status||500;

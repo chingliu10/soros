@@ -61,3 +61,13 @@ INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
 VALUES ('sniper_v1','sniper','1','FULL_NESTED_ASYMMETRIC_V1',
 '{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"setup":"M15","entry":"M5","sell_confirmation":["H1","H4"],"reward_risk":2,"max_hours":8,"cutoff_utc":"20:45"}')
 ON CONFLICT DO NOTHING;
+
+-- Multi-worker safety during signal-only rollout. Execution remains exclusive
+-- for a broker account and symbol, irrespective of worker identity.
+CREATE UNIQUE INDEX IF NOT EXISTS account_one_execution_run ON bot_runs(account_login,account_server,symbol) WHERE actual_state <> 'stopped' AND mode <> 'signals';
+CREATE UNIQUE INDEX IF NOT EXISTS account_one_strategy_signal ON bot_runs(account_login,account_server,symbol,strategy_version_id) WHERE actual_state <> 'stopped' AND mode = 'signals';
+INSERT INTO strategies(id,name,description) VALUES ('lowkey','Lowkey','Fresh higher-timeframe zone and M3 sweep/structure shift') ON CONFLICT DO NOTHING;
+INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
+VALUES ('lowkey_v1','lowkey','1','C2_FRESH_SIGNALS_ONLY',
+'{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["H1","H4"],"confirmation":"M3","execution_enabled":false}')
+ON CONFLICT DO NOTHING;

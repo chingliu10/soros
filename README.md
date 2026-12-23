@@ -1,17 +1,17 @@
 # SOROS
 **Algorithmic trading research and execution platform — v0.1.0**
 
-A small, auditable control plane for the original Sniper V1 (nested FVG) strategy on XAUUSD through MetaTrader 5. The strategy, broker requests, risk calculations, worker supervisor and web control panel are separate modules. Only the gold symbols XAUUSD, XAUUSDm and XAUUSDc are accepted in this release.
+An auditable control plane for Sniper V1 (nested FVG) and Lowkey V1 (read-only C2_FRESH signals) on XAUUSD through MetaTrader 5. The strategy, broker requests, risk calculations, worker supervisor and web control panel are separate modules. Only the gold symbols XAUUSD, XAUUSDm and XAUUSDc are accepted in this release.
 
 ## Scope / status
 
 - Express + Handlebars dashboard, PostgreSQL, authenticated worker API, per-run immutable parameters.
-- One enrolled worker and one non-drained run per worker. Strategy registry supports extension, but only Sniper V1 is installed.
+- Up to eight independently enrolled workers; one non-drained run per worker. Sniper V1 supports its existing execution modes. Lowkey V1 supports demo-account signals only.
 - Signals (no orders), demo account execution, and deliberately gated real account execution. Real is **off by default**. Actual real broker execution has not been tested.
 - Persistent local position state, verified SL/TP, one position per symbol, diagnostics, order history, and replay-safe event ingestion.
 - Pause new entries or drain and stop without intentionally abandoning a tracked open position.
 - All trading decisions/controls execute locally on the Windows worker. Closing the dashboard does not kill the child. An expired control lease pauses new entries; existing position management continues if the terminal, process, permissions and market are available.
-- A separate integrated backtesting screen/job runner, multiple independently enrolled workers, aggregate portfolio risk, and automatic live-rollout policy are future releases. The frozen strategy logic is already importable by research scripts. No backtest result is a promise of profitability.
+- A separate integrated backtesting screen/job runner, Lowkey order execution, same-account multi-strategy order coordination, aggregate portfolio risk, and automatic live-rollout policy are future releases. The frozen strategy logic is already importable by research scripts. No backtest result is a promise of profitability.
 
 ## Architecture
 ```text
@@ -81,7 +81,21 @@ Once heartbeat arrives, log in to the dashboard. Start a signals run to verify t
 
 The dashboard includes **Positions** (all broker-reported open account positions, including non-SOROS trades) and **Analytics** (account balance/equity snapshots, plus closed SOROS results grouped by strategy, execution mode and currency). Monitoring is read-only; an unavailable or stale position snapshot is not treated as zero positions. Equity samples are stored once per minute for the broker/account/mode/currency and the chart displays up to 180 observations. This is not a reconstruction of earlier account history or strategy-specific equity.
 
-After updating an existing installation, stop the idle worker and dashboard, run `npm run migrate`, then restart the dashboard and worker. If any execution run exists, drain it before intentionally stopping services. The additive tables require the migration before the updated dashboard starts. Existing strategy definitions and execution restrictions remain unchanged: still one active run on the enrolled worker, and Lowkey is research-only. Multi-strategy execution and multiple worker enrollment are separate future work.
+After updating an existing installation, stop the idle worker and dashboard, run `npm run migrate`, then restart the dashboard and worker. If any execution run exists, drain it before intentionally stopping services. The additive tables require the migration before the updated dashboard starts. Existing strategy definitions remain unchanged. One run per enrolled worker; Lowkey is read-only and concurrent executable runs for the same broker account and symbol are prohibited.
+
+### Parallel signal runs
+
+The existing `WORKER_ID` and `WORKER_TOKEN` stay configured. To enroll another worker, add an optional JSON object to the dashboard `.env` (generate a distinct token locally; never commit it):
+
+```ini
+WORKER_TOKENS_JSON={"mt5-02":"YOUR_DIFFERENT_RANDOM_TOKEN_AT_LEAST_32_CHARACTERS"}
+```
+
+Make a separate `engine/worker-lowkey.env` from the existing worker configuration, set `SOROS_WORKER_ID=mt5-02` and `SOROS_WORKER_TOKEN` to its distinct token. Leave the loopback API URL and symbol unchanged for an initial same-account demo signal test. If a separate account is desired, use a separate MT5 terminal installation connected to that account and set the exact `SOROS_TERMINAL` path for that worker. Do not switch the account underneath a running worker.
+
+With no active runs, stop the old worker and dashboard, apply `npm run migrate`, then restart both. In a separate CMD window within `engine`, run `python -m soros_engine.agent --env worker-lowkey.env`. Verify both workers appear online. Choose `mt5-01` and Sniper V1 in signals mode; select `mt5-02` and Lowkey V1 in signals mode. Each worker has independent credentials, local state, leases, start/pause/drain control, and event history. Account and position views follow the selected worker; strategy performance is separated by account, strategy and mode. Multiple Python connections to the same live MT5 terminal have not been tested in this environment.
+
+Lowkey is not an order-execution strategy yet: its runner reuses the closed-candle C2_FRESH signal monitor, enforces the assigned demo login/server, and does not submit orders. The database prohibits duplicate same-account/symbol/strategy signal runs and concurrent executable runs on the same account and symbol. The existing Sniper engine's protective controls are unchanged. Simultaneous order execution for both strategies requires an additional coordinated execution design and demo verification.
 
 ### Background operation
 After manual setup and demo verification, open PowerShell under the same logged-in Windows user and run from the repository root:
@@ -97,7 +111,7 @@ SOROS_REAL_ARM=LIVE ACCOUNT_NUMBER SERVER_NAME
 SOROS_REAL_MAX_RISK=YOUR_SELECTED_LIMIT
 SOROS_REAL_MAX_LOTS=YOUR_SELECTED_LIMIT
 ```
-Replace placeholders locally if deliberately arming; no real limit is supplied by default. Do not put actual local arming configuration in the repository. Restart supervisor to refresh its local environment. Real-account order handling is simulation-tested only; live broker compatibility needs staged verification. If a tracked position exists, avoid changing permissions/credentials until it has been reconciled. This release lacks a global account drawdown cap across multiple strategies; it allows a single strategy run per worker.
+Replace placeholders locally if deliberately arming; no real limit is supplied by default. Do not put actual local arming configuration in the repository. Restart supervisor to refresh its local environment. Real-account order handling is simulation-tested only; live broker compatibility needs staged verification. If a tracked position exists, avoid changing permissions/credentials until it has been reconciled. This release lacks a global account drawdown cap across strategies/accounts. It allows a single run per worker and prohibits multiple executable runs on the same broker account and symbol.
 
 ### State, diagnostics and recovery
 - Each run gets a local append-only telemetry spool in soros_worker/<worker>/runs/<run-id>. The agent retries batches with stable event IDs and advances its cursor only after server acknowledgement.

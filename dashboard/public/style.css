@@ -16,3 +16,6 @@
 .equity-chart{display:block;width:100%;height:250px;border-radius:6px;background:#101a24}
 @media(max-width:850px){.account-metrics,.position-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:400px){.position-metrics{grid-template-columns:1fr}}
+
+.worker-picker{display:flex;gap:6px;align-items:center}.worker-picker select{height:34px;min-width:110px;width:auto;padding:6px 8px}.worker-list-panel{margin-top:16px}.worker-link{color:var(--gold);text-decoration:underline;text-underline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+@media(max-width:760px){.top-actions{flex-wrap:wrap;justify-content:flex-end}.worker-picker select{min-width:0;max-width:112px}.topbar{align-items:flex-start}}

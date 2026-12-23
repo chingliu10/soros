@@ -1,4 +1,5 @@
 import json, tempfile, time, unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 from soros_engine import runtime
@@ -6,6 +7,7 @@ from soros_engine.agent import spool_batch, atomic, real_arm
 from soros_engine.strategies.registry import load_strategy
 from soros_engine.core.common import NotReady
 from soros_engine.brokers.monitoring import account_snapshot
+from soros_engine import lowkey_signals
 
 class Tests(unittest.TestCase):
     def test_registry(self):
@@ -52,6 +54,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(account_snapshot(api,acct)['positions'],[])
         api.account_info=lambda:SimpleNamespace(login=2,server='demo',trade_mode=0)
         self.assertIsNone(account_snapshot(api,acct)['positions'])
+    def test_lowkey_signal_run_control_and_drain(self):
+        self.assertTrue(load_strategy('lowkey_v1').SIGNALS_ONLY)
+        ac=SimpleNamespace(login=1,server='demo',trade_mode=0,currency='USD',balance=100,equity=100,profit=0,trade_allowed=True,trade_expert=True)
+        term=SimpleNamespace(connected=True,trade_allowed=False)
+        mt5=SimpleNamespace(ACCOUNT_TRADE_MODE_DEMO=0,account_info=lambda:ac,terminal_info=lambda:term,positions_get=lambda:())
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'control.json'
+            a=SimpleNamespace(account=1,server='demo',symbol='XAUUSDm',control_file=str(p),run_id='r')
+            atomic(p,dict(run_id='r',action='RUN',updated_ms=runtime.nowms()))
+            records=[]
+            store=SimpleNamespace(data={'last_bar':0},save=lambda:None,log=lambda e,**kw:records.append((e,kw)))
+            monitor=SimpleNamespace(snapshot=lambda *args:dict(event='BAR_DECISION',strategy='C2_FRESH',bar_close='2026-12-23T21:00:00+00:00',
+                bar_close_epoch=1798059600,symbol='XAUUSDm',outcome='SIGNAL',signal=[dict(model='C2_HTF_M3_ENGINEERING',side=1,t=1798059600)]))
+            def drain(_):
+                atomic(p,dict(run_id='r',action='DRAIN',updated_ms=runtime.nowms()))
+            with patch.object(lowkey_signals.time,'sleep',drain):
+                lowkey_signals.run(mt5,a,store,monitor)
+            self.assertIn('SIGNAL',[e for e,p in records])
+            self.assertEqual(records[-1][0],'DRAINED')
+            self.assertEqual(store.data['last_bar'],1798059600)
+            self.assertFalse(hasattr(mt5,'order_send'))
+            atomic(p,dict(run_id='wrong',action='RUN',updated_ms=runtime.nowms()))
+            self.assertEqual(lowkey_signals.control_action(p,'r'),'PAUSE')
+            ac.trade_mode=2
+            with self.assertRaises(runtime.SafetyStop):lowkey_signals.verify_demo(mt5,a)
     def test_legacy_execution(self):
         runtime.tests()
 if __name__=='__main__':unittest.main()

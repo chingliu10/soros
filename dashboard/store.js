@@ -14,8 +14,9 @@ function validateAccount(w){
 }
 function normalizeRun(body,w){
  const mode=body.mode,symbol=body.symbol;
- if(!MODES.has(mode)||!SYMBOLS.has(symbol)||body.strategy_version_id!=='sniper_v1')throw err('Only Sniper V1 and supported gold symbols are installed.');
+ if(!MODES.has(mode)||!SYMBOLS.has(symbol)||!['sniper_v1','lowkey_v1'].includes(body.strategy_version_id))throw err('Select an installed strategy and supported gold symbol.');
  validateAccount(w);
+ if(body.strategy_version_id==='lowkey_v1'&&(mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey currently supports demo-account signals only. No orders.',409);
  if(w.symbol!==symbol && w.symbol!==null)throw err('Selected symbol does not match the worker-configured MT5 symbol.');
  if(mode==='demo'&&Number(w.account_mode)!==0)throw err('This worker is not connected to a demo account.',409);
  if(mode!=='signals'&&!w.algo_allowed)throw err('Enable MT5 Algo Trading and Python trading permissions first.',409);
@@ -55,8 +56,8 @@ function repository(pool){
    pool.query('SELECT * FROM workers ORDER BY id'),
    pool.query('SELECT * FROM bot_runs ORDER BY created_at DESC LIMIT 30'),
    pool.query("SELECT * FROM events WHERE event_type <> 'ENGINE_HEARTBEAT' ORDER BY occurred_at DESC LIMIT 60"),
-   pool.query('SELECT t.*,r.mode,r.symbol,r.strategy_version_id FROM trades t JOIN bot_runs r ON r.id=t.run_id ORDER BY COALESCE(t.closed_at,t.opened_at) DESC LIMIT 50'),
-   pool.query("SELECT r.strategy_version_id,r.mode,t.currency,COUNT(*) AS trades,COUNT(CASE WHEN t.net_profit>0 THEN 1 END) AS wins,SUM(t.net_profit) AS net FROM trades t JOIN bot_runs r ON t.run_id=r.id WHERE t.closed_at IS NOT NULL AND t.net_profit IS NOT NULL GROUP BY r.strategy_version_id,r.mode,t.currency"),
+   pool.query('SELECT t.*,r.mode,r.symbol,r.strategy_version_id,r.worker_id,r.account_login,r.account_server FROM trades t JOIN bot_runs r ON r.id=t.run_id ORDER BY COALESCE(t.closed_at,t.opened_at) DESC LIMIT 50'),
+   pool.query("SELECT r.strategy_version_id,r.account_login,r.account_server,r.mode,t.currency,COUNT(*) AS trades,COUNT(CASE WHEN t.net_profit>0 THEN 1 END) AS wins,SUM(t.net_profit) AS net FROM trades t JOIN bot_runs r ON t.run_id=r.id WHERE t.closed_at IS NOT NULL AND t.net_profit IS NOT NULL GROUP BY r.strategy_version_id,r.account_login,r.account_server,r.mode,t.currency"),
    pool.query("SELECT * FROM events WHERE event_type='BAR_DECISION' ORDER BY occurred_at DESC LIMIT 50"),
    pool.query('SELECT * FROM worker_account_snapshots WHERE worker_id=$1',[workerId]),
    pool.query('SELECT s.* FROM account_equity_samples s JOIN workers w ON w.account_login=s.account_login AND w.account_server=s.account_server AND w.account_mode=s.account_mode AND w.account_currency=s.currency WHERE w.id=$1 ORDER BY s.sample_time DESC LIMIT 180',[workerId])
@@ -67,9 +68,13 @@ function repository(pool){
   return tx(async c=>{
    const w=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[body.worker_id])).rows[0];const r=normalizeRun(body,w);
    if((await c.query("SELECT id FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped'",[w.id])).rowCount)throw err('Drain the existing run before creating another.',409);
+   const sameAccount=r.mode==='signals'?
+    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND strategy_version_id=$4 AND mode='signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol,r.strategy_version_id]):
+    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND mode<>'signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol]);
+   if(sameAccount.rowCount)throw err('A conflicting run already exists on this broker account and symbol.',409);
    const id=randomUUID();
-   await c.query(`INSERT INTO bot_runs(id,worker_id,strategy_version_id,symbol,mode,account_login,account_server,account_currency,risk_money,max_lots,max_spread,max_slippage,desired_state,actual_state)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running','requested')`,[id,w.id,r.strategy_version_id,r.symbol,r.mode,r.account_login,r.account_server,r.account_currency,r.risk_money,r.max_lots,r.max_spread,r.max_slippage]);
+   try{await c.query(`INSERT INTO bot_runs(id,worker_id,strategy_version_id,symbol,mode,account_login,account_server,account_currency,risk_money,max_lots,max_spread,max_slippage,desired_state,actual_state)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running','requested')`,[id,w.id,r.strategy_version_id,r.symbol,r.mode,r.account_login,r.account_server,r.account_currency,r.risk_money,r.max_lots,r.max_spread,r.max_slippage]);}catch(e){if(e.code==='23505')throw err('A conflicting active run already exists.',409);throw e;}
    await c.query('INSERT INTO audit_log(actor,action,run_id,detail) VALUES($1,$2,$3,$4)',[actor,'CREATE_RUN',id,JSON.stringify(r)]);return id;
   });
  },
@@ -84,6 +89,7 @@ function repository(pool){
     const w=(await c.query('SELECT * FROM workers WHERE id=$1',[r.worker_id])).rows[0];validateAccount(w);
     if(w.account_login!==r.account_login||w.account_server!==r.account_server)throw err('Worker account changed',409);
     if(r.mode!=='signals'&&!w.algo_allowed)throw err('MT5 automatic trading is disabled',409);
+    if(r.strategy_version_id==='lowkey_v1'&&(r.mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey can resume only on the assigned demo account.',409);
     if(r.mode==='demo'&&Number(w.account_mode)!==0)throw err('Worker is not on demo',409);
     if(r.mode==='real'&&(Number(w.account_mode)!==2||!w.real_armed||confirm!==('LIVE '+r.account_login+' '+r.account_server)))throw err('Real resume requires local arm and exact live confirmation.',409);
    }

@@ -1,15 +1,21 @@
 let edited=false;
 function wire(){
- const mode=document.querySelector('#mode'),form=document.querySelector('#start-form');
+ const mode=document.querySelector('#mode'),form=document.querySelector('#start-form'),strategy=document.querySelector('#strategy-select');
  function changeMode(){
   if(!mode)return;
+  const lowkey=strategy&&strategy.value==='lowkey_v1';
+  if(lowkey)mode.value='signals';
+  for(const opt of mode.options){
+   if(opt.dataset.originalDisabled===undefined)opt.dataset.originalDisabled=String(opt.disabled);
+   opt.disabled=opt.dataset.originalDisabled==='true'||(lowkey&&opt.value!=='signals');
+  }
   const trade=mode.value!=='signals';
   const risk=document.querySelector('#risk-fields'),real=document.querySelector('#real-fields');
   risk.classList.toggle('hidden',!trade);real.classList.toggle('hidden',mode.value!=='real');
   for(const el of risk.querySelectorAll('input')){el.required=trade;el.disabled=!trade;}
   for(const el of real.querySelectorAll('input')){el.required=mode.value==='real';el.disabled=mode.value!=='real';}
  }
- if(mode&&!mode.dataset.wired){mode.dataset.wired='1';mode.addEventListener('change',changeMode);changeMode();}
+ if(mode&&!mode.dataset.wired){mode.dataset.wired='1';mode.addEventListener('change',changeMode);if(strategy)strategy.addEventListener('change',changeMode);changeMode();}
  if(form&&!form.dataset.wired){
   form.dataset.wired='1';const selected=form.querySelector('[name="symbol"]');
   const workerSymbol=document.querySelector('.status-banner p')?.textContent.trim().split('·').pop()?.trim();
@@ -26,10 +32,10 @@ async function poll(){
  if(polling||document.hidden||!document.querySelector('.shell'))return;
  polling=true;
  try{
-  const response=await fetch(location.pathname,{cache:'no-store',credentials:'same-origin'});
+  const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
