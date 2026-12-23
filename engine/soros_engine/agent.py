@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.parse import urlparse,quote
 from .runtime import Lock
+from .brokers.monitoring import account_snapshot
 from .core.common import stamp
 from .strategies.registry import load_strategy
 
@@ -82,8 +83,7 @@ def probe(symbol,terminal):
         a=mt5.account_info();t=mt5.terminal_info()
         if not a or not t or not t.connected:raise RuntimeError('MT5 is not connected')
         if not mt5.symbol_select(symbol,True):raise RuntimeError('Configured symbol not available in MT5')
-        account=dict(login=str(a.login),server=str(a.server),mode=int(a.trade_mode),currency=str(a.currency),
-                     balance=float(a.balance),equity=float(a.equity))
+        account=account_snapshot(mt5,a)
         algo=bool(a.trade_allowed and a.trade_expert and t.trade_allowed and not getattr(t,'tradeapi_disabled',False))
         return account,algo
     finally:mt5.shutdown()

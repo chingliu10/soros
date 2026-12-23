@@ -27,19 +27,41 @@ function normalizeRun(body,w){
     risk_money:mode==='signals'?null:num(body.risk_money),max_lots:mode==='signals'?null:num(body.max_lots,200),
     max_spread:mode==='signals'?null:num(body.max_spread,100),max_slippage:mode==='signals'?null:num(body.max_slippage,100)};
 }
+// Optional monitoring fields never change the strategy command or order path.
+function monitoring(a){
+ const observed=new Date(a.observed_at),now=Date.now();
+ if(!a.observed_at||!Number.isFinite(observed.getTime())||now-observed.getTime()>40000||observed.getTime()-now>5000)return null;
+ const login=text(a.login,30),server=text(a.server,120),currency=text(a.currency,8);
+ if(!login||!server||!currency||!Number.isInteger(a.mode)||![0,1,2].includes(a.mode))return null;
+ let positions=null,count=null;
+ if(Number.isInteger(a.position_count)&&a.position_count>=0&&Array.isArray(a.positions)&&a.positions.length<=200&&a.positions.length===Math.min(a.position_count,200)){
+  const rows=a.positions.map(p=>{
+   if(!p||typeof p!=='object'||!ticket(p.ticket)||!text(p.symbol,50)||!['BUY','SELL','UNKNOWN'].includes(p.side))return null;
+   const opened=new Date(p.opened_at);
+   return {ticket:ticket(p.ticket),symbol:text(p.symbol,50),side:p.side,volume:safeNumber(p.volume),entry:safeNumber(p.entry),
+    current:safeNumber(p.current),sl:safeNumber(p.sl),tp:safeNumber(p.tp),profit:safeNumber(p.profit),swap:safeNumber(p.swap),
+    magic:text(p.magic,30),opened_at:Number.isFinite(opened.getTime())?opened.toISOString():null};
+  });
+  if(rows.every(Boolean)){positions=rows;count=a.position_count;}
+ }
+ return {login,server,mode:a.mode,currency,observed:observed.toISOString(),sampleTime:new Date(Math.floor(observed.getTime()/60000)*60000).toISOString(),
+  balance:safeNumber(a.balance),equity:safeNumber(a.equity),floating:safeNumber(a.floating_profit),positions,count};
+}
 function repository(pool){
  async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  return {
- async dashboard(){
-  const [workers,runs,events,trades,perf,decisions]=await Promise.all([
+ async dashboard(workerId){
+  const [workers,runs,events,trades,perf,decisions,snapshots,samples]=await Promise.all([
    pool.query('SELECT * FROM workers ORDER BY id'),
    pool.query('SELECT * FROM bot_runs ORDER BY created_at DESC LIMIT 30'),
    pool.query("SELECT * FROM events WHERE event_type <> 'ENGINE_HEARTBEAT' ORDER BY occurred_at DESC LIMIT 60"),
    pool.query('SELECT t.*,r.mode,r.symbol,r.strategy_version_id FROM trades t JOIN bot_runs r ON r.id=t.run_id ORDER BY COALESCE(t.closed_at,t.opened_at) DESC LIMIT 50'),
-   pool.query("SELECT r.mode,t.currency,COUNT(*) AS trades,COUNT(CASE WHEN t.net_profit>0 THEN 1 END) AS wins,SUM(t.net_profit) AS net FROM trades t JOIN bot_runs r ON t.run_id=r.id WHERE t.closed_at IS NOT NULL AND t.net_profit IS NOT NULL GROUP BY r.mode,t.currency"),
-   pool.query("SELECT * FROM events WHERE event_type='BAR_DECISION' ORDER BY occurred_at DESC LIMIT 50")
+   pool.query("SELECT r.strategy_version_id,r.mode,t.currency,COUNT(*) AS trades,COUNT(CASE WHEN t.net_profit>0 THEN 1 END) AS wins,SUM(t.net_profit) AS net FROM trades t JOIN bot_runs r ON t.run_id=r.id WHERE t.closed_at IS NOT NULL AND t.net_profit IS NOT NULL GROUP BY r.strategy_version_id,r.mode,t.currency"),
+   pool.query("SELECT * FROM events WHERE event_type='BAR_DECISION' ORDER BY occurred_at DESC LIMIT 50"),
+   pool.query('SELECT * FROM worker_account_snapshots WHERE worker_id=$1',[workerId]),
+   pool.query('SELECT s.* FROM account_equity_samples s JOIN workers w ON w.account_login=s.account_login AND w.account_server=s.account_server AND w.account_mode=s.account_mode AND w.account_currency=s.currency WHERE w.id=$1 ORDER BY s.sample_time DESC LIMIT 180',[workerId])
   ]);
-  return {workers:workers.rows,runs:runs.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows};
+  return {workers:workers.rows,runs:runs.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows,snapshot:snapshots.rows[0]||null,samples:samples.rows.reverse()};
  },
  async createRun(body,actor){
   return tx(async c=>{
@@ -79,6 +101,16 @@ function repository(pool){
     status=EXCLUDED.status,detail=EXCLUDED.detail,last_seen=NOW()`,
     [workerId,text(a.login,30)||null,text(a.server,120)||null,Number.isInteger(a.mode)&&[0,1,2].includes(a.mode)?a.mode:null,text(a.currency,8)||null,SYMBOLS.has(body.symbol)?body.symbol:null,
       body.online===true,body.algo_allowed===true,body.real_armed===true,safeNumber(a.balance),safeNumber(a.equity),status,text(body.detail,500)]);
+   const monitor=body.online===true?monitoring(a):null;
+   if(monitor){
+    await c.query(`INSERT INTO worker_account_snapshots(worker_id,account_login,account_server,account_mode,currency,observed_at,floating_profit,position_count,positions)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(worker_id) DO UPDATE SET account_login=EXCLUDED.account_login,account_server=EXCLUDED.account_server,account_mode=EXCLUDED.account_mode,
+     currency=EXCLUDED.currency,observed_at=EXCLUDED.observed_at,floating_profit=EXCLUDED.floating_profit,position_count=EXCLUDED.position_count,positions=EXCLUDED.positions`,
+     [workerId,monitor.login,monitor.server,monitor.mode,monitor.currency,monitor.observed,monitor.floating,monitor.count,monitor.positions===null?null:JSON.stringify(monitor.positions)]);
+    if(monitor.balance!==null&&monitor.equity!==null)
+     await c.query('INSERT INTO account_equity_samples(account_login,account_server,account_mode,currency,sample_time,balance,equity) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
+      [monitor.login,monitor.server,monitor.mode,monitor.currency,monitor.sampleTime,monitor.balance,monitor.equity]);
+   }
    const run=(await c.query("SELECT * FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped' ORDER BY created_at DESC LIMIT 1 FOR UPDATE",[workerId])).rows[0];
    const report=body.run;
    if(run&&report&&report.id===run.id&&ACTUAL.has(report.state)){

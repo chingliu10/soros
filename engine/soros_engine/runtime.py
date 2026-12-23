@@ -17,6 +17,7 @@ from .core.common import stamp, SafetyStop, NotReady
 from .strategies.registry import load_strategy
 from .core.risk import (valid,dec,rounded,same_price,protect_prices,valid_protection,
                         entry_kind,calc_risk,size_volume)
+from .brokers.monitoring import account_snapshot
 from .brokers.mt5 import filling_options,check_request,deal_request,positions,pending_orders,side_of
 from .strategies.sniper.v1 import (nested_signals,full_containment,event_row,bias_timeline,context_at,
     policy_deadline,passes_bias,LATENCY_MS,MODEL)
@@ -180,8 +181,7 @@ class Bot:
         account=None;algo=False
         try:
             ac=self.verify_account(False);term=self.mt5.terminal_info();online=True
-            account=dict(login=str(ac.login),server=str(ac.server),mode=int(ac.trade_mode),currency=str(ac.currency),
-                         balance=float(getattr(ac,'balance',0)),equity=float(getattr(ac,'equity',0)))
+            account=account_snapshot(self.mt5,ac)
             algo=bool(ac.trade_allowed and ac.trade_expert and term.trade_allowed and not getattr(term,'tradeapi_disabled',False))
         except NotReady:online=False
         self.store.log('ENGINE_HEARTBEAT',connected=online,account=account,algo_allowed=algo,control=self.control(),

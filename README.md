@@ -77,6 +77,12 @@ py -m soros_engine.agent --env worker.env
 
 Once heartbeat arrives, log in to the dashboard. Start a signals run to verify the strategy and logs. To test order handling against the broker, drain signals and create a demo run with operator-selected limits. A minimum lot can exceed the configured risk; the engine skips rather than enlarges risk. No cap guarantees a realized maximum loss, given slippage, gaps and broker behavior. The MT5 account currency is used for estimated risk and P/L.
 
+### Account monitoring and analytics
+
+The dashboard includes **Positions** (all broker-reported open account positions, including non-SOROS trades) and **Analytics** (account balance/equity snapshots, plus closed SOROS results grouped by strategy, execution mode and currency). Monitoring is read-only; an unavailable or stale position snapshot is not treated as zero positions. Equity samples are stored once per minute for the broker/account/mode/currency and the chart displays up to 180 observations. This is not a reconstruction of earlier account history or strategy-specific equity.
+
+After updating an existing installation, stop the idle worker and dashboard, run `npm run migrate`, then restart the dashboard and worker. If any execution run exists, drain it before intentionally stopping services. The additive tables require the migration before the updated dashboard starts. Existing strategy definitions and execution restrictions remain unchanged: still one active run on the enrolled worker, and Lowkey is research-only. Multi-strategy execution and multiple worker enrollment are separate future work.
+
 ### Background operation
 After manual setup and demo verification, open PowerShell under the same logged-in Windows user and run from the repository root:
 ```powershell

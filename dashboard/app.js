@@ -59,14 +59,20 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCook
   const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
   const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2;
   const canStart=!!worker&&worker.online&&!active;
-  return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
+  const snap=d.snapshot;
+  const live=!!worker&&worker.online&&!!snap&&snap.account_login===worker.account_login&&snap.account_server===worker.account_server&&snap.account_mode===worker.account_mode&&snap.currency===worker.account_currency&&Date.now()-new Date(snap.observed_at).getTime()<40000;
+  const positionsReady=live&&snap.position_count!==null&&Array.isArray(snap.positions);
+  const livePositions=positionsReady?snap.positions.map(p=>({...p,opened:timeText(p.opened_at),profitText:money(p.profit),swapText:money(p.swap)})):[];
+  const samples=(d.samples||[]).map(s=>({time:new Date(s.sample_time).getTime(),balance:Number(s.balance),equity:Number(s.equity)})).filter(s=>Number.isFinite(s.time)&&Number.isFinite(s.balance)&&Number.isFinite(s.equity));
+  const performance=d.performance.map(p=>({...p,winRate:Number(p.trades)>0?(100*Number(p.wins)/Number(p.trades)).toFixed(1)+'%':'—'}));
+  return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies',positions:'Live positions',analytics:'Analytics'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
     demoMode,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
     events,decisions,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
-    performance:d.performance,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
+    performance,live,positionsReady,livePositions,positionsTruncated:positionsReady&&snap.position_count>livePositions.length,positionCount:positionsReady?snap.position_count:null,floatingProfit:live?snap.floating_profit:null,snapshotTime:live?timeText(snap.observed_at):null,samples,sampleCount:samples.length,sampleStart:samples.length?timeText(samples[0].time):null,sampleEnd:samples.length?timeText(samples[samples.length-1].time):null,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
  }
- for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/trades','trades'],['/logs','logs']])
-  app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(),req,page)));
- app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(),req,'overview')));
+ for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/positions','positions'],['/trades','trades'],['/analytics','analytics'],['/logs','logs']])
+  app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(workerId),req,page)));
+ app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(workerId),req,'overview')));
  app.post('/runs',auth,csrf,async(req,res)=>{await repo.createRun(req.body,adminUser);res.redirect('/');});
  app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/');});
  app.use((req,res)=>res.status(404).send('Not found'));

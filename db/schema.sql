@@ -13,6 +13,18 @@ CREATE TABLE IF NOT EXISTS workers (
   balance NUMERIC, equity NUMERIC, status TEXT NOT NULL DEFAULT 'idle',
   detail TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Independent account telemetry, not strategy-owned position records.
+CREATE TABLE IF NOT EXISTS worker_account_snapshots (
+  worker_id TEXT PRIMARY KEY REFERENCES workers(id),
+  account_login TEXT NOT NULL, account_server TEXT NOT NULL, account_mode INTEGER NOT NULL, currency TEXT NOT NULL,
+  observed_at TIMESTAMPTZ NOT NULL, floating_profit NUMERIC,
+  position_count INTEGER, positions JSONB
+);
+CREATE TABLE IF NOT EXISTS account_equity_samples (
+  account_login TEXT NOT NULL, account_server TEXT NOT NULL, account_mode INTEGER NOT NULL, currency TEXT NOT NULL,
+  sample_time TIMESTAMPTZ NOT NULL, balance NUMERIC NOT NULL, equity NUMERIC NOT NULL,
+  PRIMARY KEY(account_login,account_server,account_mode,currency,sample_time)
+);
 CREATE TABLE IF NOT EXISTS bot_runs (
   id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES workers(id),
   strategy_version_id TEXT NOT NULL REFERENCES strategy_versions(id),

@@ -91,3 +91,34 @@ test('strategy catalogue is private and Lowkey remains non-executable',async()=>
   assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
  }finally{await pool.end();}
 });
+
+test('live positions and account analytics distinguish empty, unavailable and account identity',async()=>{
+ const {app,pool}=setup();
+ try{
+  const {a}=await login(app);
+  await request(app).get('/positions').expect(302);
+  await request(app).get('/analytics').expect(302);
+  const observed_at=new Date().toISOString();
+  const sample={...account,observed_at,floating_profit:4.5,position_count:1,positions:[
+   {ticket:'900',symbol:'XAUUSDm',side:'BUY',volume:.01,entry:2000,current:2004.5,sl:1995,tp:2010,profit:4.5,swap:0,magic:'0',opened_at:observed_at}
+  ]};
+  await heartbeat(app,{...online,account:sample}).expect(200);
+  let page=await a.get('/positions').expect(200);
+  assert.match(page.text,/900/);assert.match(page.text,/4.50/);assert.match(page.text,/manual and non-SOROS/);
+  let analytics=await a.get('/analytics').expect(200);
+  assert.match(analytics.text,/equity-chart/);
+  await heartbeat(app,{...online,account:sample}).expect(200);
+  assert.equal((await pool.query('SELECT * FROM account_equity_samples')).rowCount,1);
+  await heartbeat(app,{...online,account:{...sample,positions:null,position_count:null}}).expect(200);
+  page=await a.get('/positions').expect(200);
+  assert.match(page.text,/No current position snapshot/);assert.doesNotMatch(page.text,/Broker reports no open positions/);
+  await heartbeat(app,{...online,account:{...sample,positions:[],position_count:0,floating_profit:0}}).expect(200);
+  page=await a.get('/positions').expect(200);assert.match(page.text,/Broker reports no open positions/);
+  await heartbeat(app,{...online,account:{...sample,login:'5678',mode:0,balance:200,equity:200,positions:[],position_count:0}}).expect(200);
+  assert.equal((await pool.query('SELECT * FROM account_equity_samples')).rowCount,2);
+  const data=(await a.get('/api/dashboard').expect(200)).body;
+  assert.equal(data.samples.length,1);assert.equal(data.samples[0].equity,200);
+  await heartbeat(app,{...online,online:false,account:{...sample,login:'5678'}}).expect(200);
+  page=await a.get('/positions').expect(200);assert.match(page.text,/No current position snapshot/);
+ }finally{await pool.end();}
+});

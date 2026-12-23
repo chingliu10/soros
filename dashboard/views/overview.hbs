@@ -4,11 +4,13 @@
   <div class="status-right">{{#if worker.online}}<span class="badge green">● Online</span>{{else}}<span class="badge red">● Offline</span>{{/if}}
   {{#if worker}}<small>Last seen: {{worker.displaySeen}}</small>{{/if}}</div>
 </div>
-<div class="metrics" id="metrics">
+<div class="metrics account-metrics" id="metrics">
   <div class="metric"><span>Account balance</span><strong>{{money worker.balance}} <small>{{worker.account_currency}}</small></strong><div>Broker-reported</div></div>
   <div class="metric"><span>Equity</span><strong>{{money worker.equity}}</strong><div>{{worker.account_currency}}</div></div>
+  <div class="metric"><span>Floating P/L</span><strong>{{money floatingProfit}} <small>{{worker.account_currency}}</small></strong><div>{{#if live}}Account-reported{{else}}Awaiting account snapshot{{/if}}</div></div>
+  <a href="/positions" class="metric metric-link"><span>Open positions</span><strong>{{#if positionsReady}}{{positionCount}}{{else}}—{{/if}}</strong><div>All account positions · View</div></a>
   <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Non-stopped runs</div></div>
-  <div class="metric"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records</div></div>
+  <a href="/trades" class="metric metric-link"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records · View</div></a>
 </div>
 <div class="main-grid">
   <section class="panel" id="bot-control" data-state-key="{{worker.online}}:{{worker.canTrade}}:{{active.id}}:{{active.actual_state}}:{{active.desired_state}}">

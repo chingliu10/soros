@@ -1,0 +1,16 @@
+<div class="metrics position-metrics" id="analytics-metrics">
+  <div class="metric"><span>Account balance</span><strong>{{money worker.balance}} <small>{{worker.account_currency}}</small></strong><div>Latest broker report</div></div>
+  <div class="metric"><span>Account equity</span><strong>{{money worker.equity}} <small>{{worker.account_currency}}</small></strong><div>Latest broker report</div></div>
+  <div class="metric"><span>Floating P/L</span><strong>{{money floatingProfit}} <small>{{worker.account_currency}}</small></strong><div>{{#if live}}Current account snapshot{{else}}Current snapshot unavailable{{/if}}</div></div>
+</div>
+<section class="panel" id="equity-history"><div class="panel-head"><div><h2>Balance and equity</h2><p>Broker snapshots for the connected account; one stored observation per minute, up to 180 observations.</p></div></div>
+{{#if samples}}
+<div class="chart-meta"><div class="chart-legend"><span><i class="chart-key equity-key"></i> Equity</span><span><i class="chart-key balance-key"></i> Balance</span></div><small>{{sampleCount}} observations · {{worker.account_currency}}</small></div>
+<canvas id="equity-chart" class="equity-chart" data-points="{{json samples}}" aria-label="Balance and equity history" role="img"></canvas>
+<p class="small">{{sampleStart}} — {{sampleEnd}}</p>
+{{else}}<div class="empty-state">No historical account observations yet. Keep the connected worker running to collect them.</div>{{/if}}
+</section>
+<section class="panel spaced" id="strategy-performance"><div class="panel-head"><div><h2>Strategy performance</h2><p>Closed SOROS-recorded positions; results are separated by strategy, execution mode and currency.</p></div></div>
+<div class="table-scroll"><table><thead><tr><th>Strategy</th><th>Mode</th><th>Currency</th><th>Closed trades</th><th>Profitable trades</th><th>Win rate</th><th>Net P/L</th></tr></thead><tbody>
+{{#each performance}}<tr><td>{{strategy_version_id}}</td><td>{{mode}}</td><td>{{currency}}</td><td>{{trades}}</td><td>{{wins}}</td><td>{{winRate}}</td><td>{{money net}}</td></tr>{{else}}<tr><td colspan="7" class="empty">No closed trades reported by SOROS yet.</td></tr>{{/each}}
+</tbody></table></div></section>

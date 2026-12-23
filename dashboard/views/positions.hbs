@@ -1,0 +1,13 @@
+<div class="metrics position-metrics" id="position-metrics">
+  <div class="metric"><span>Floating P/L</span><strong>{{money floatingProfit}} <small>{{worker.account_currency}}</small></strong><div>Broker-reported account profit</div></div>
+  <div class="metric"><span>Open positions</span><strong>{{#if positionsReady}}{{positionCount}}{{else}}—{{/if}}</strong><div>{{#if worker}}{{worker.accountMode}} · {{worker.account_server}}{{else}}Account not connected{{/if}}</div></div>
+  <div class="metric"><span>Snapshot</span><strong class="snapshot-value">{{#if live}}Current{{else}}Unavailable{{/if}}</strong><div>{{#if snapshotTime}}{{snapshotTime}}{{else}}Waiting for updated worker telemetry{{/if}}</div></div>
+</div>
+<section class="panel" id="live-positions"><div class="panel-head"><div><h2>Open account positions</h2><p>Live broker positions, including manual and non-SOROS positions. Magic numbers identify the reported order source but do not prove ownership.</p></div></div>
+{{#if positionsReady}}
+{{#if positionsTruncated}}<p class="notice">Showing the first 200 positions from the current account snapshot.</p>{{/if}}
+<div class="table-scroll"><table><thead><tr><th>Ticket</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Entry</th><th>Current</th><th>SL</th><th>TP</th><th>Profit</th><th>Swap</th><th>Magic</th><th>Opened</th></tr></thead><tbody>
+{{#each livePositions}}<tr><td>{{ticket}}</td><td>{{symbol}}</td><td>{{side}}</td><td>{{volume}}</td><td>{{entry}}</td><td>{{current}}</td><td>{{sl}}</td><td>{{tp}}</td><td>{{profitText}} {{../worker.account_currency}}</td><td>{{swapText}}</td><td>{{magic}}</td><td class="nowrap">{{opened}}</td></tr>{{else}}<tr><td colspan="12" class="empty">Broker reports no open positions.</td></tr>{{/each}}
+</tbody></table></div>
+{{else}}<div class="empty-state">No current position snapshot. Check the MT5 connection and worker version. Unavailable data does not mean no open positions.</div>{{/if}}
+</section>

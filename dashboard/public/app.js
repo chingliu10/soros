@@ -29,7 +29,7 @@ async function poll(){
   const response=await fetch(location.pathname,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
@@ -39,7 +39,45 @@ async function poll(){
   if(current&&next&&current.dataset.stateKey!==next.dataset.stateKey&&!current.contains(document.activeElement)&&!edited){
     current.replaceWith(next);wire();
   }
+  drawEquity();
  }catch(e){/* Keep last known state and timestamp; worker lease is independent of the browser. */}
  finally{polling=false;}
 }
 if(document.querySelector('.shell'))setInterval(poll,5000);
+
+// Render only real observations supplied by the authenticated account history.
+// Break lines across gaps; one observation is a dot, not a fabricated trend.
+function drawEquity(){
+ const canvas=document.getElementById('equity-chart');
+ if(!canvas)return;
+ let data;
+ try{data=JSON.parse(canvas.dataset.points);}catch(e){return;}
+ if(!Array.isArray(data)||!data.length)return;
+ const width=canvas.clientWidth,height=canvas.clientHeight;
+ if(width<120||height<80)return;
+ const dpr=Math.min(window.devicePixelRatio||1,2);
+ canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+ const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+ const left=68,right=16,top=18,bottom=26,w=width-left-right,h=height-top-bottom;
+ const values=data.flatMap(p=>[p.balance,p.equity]);
+ const low=Math.min(...values),high=Math.max(...values),padding=Math.max((high-low)*.1,Math.abs(high)*.001,.01);
+ const min=low-padding,max=high+padding;
+ const first=data[0].time,last=data[data.length-1].time;
+ const x=t=>first===last?left+w/2:left+(t-first)/(last-first)*w;
+ const y=v=>top+(max-v)/(max-min)*h;
+ ctx.font='11px system-ui';ctx.fillStyle='#94a7b9';ctx.textAlign='right';
+ for(let i=0;i<=4;i++){
+  const v=min+(max-min)*i/4,yy=y(v);ctx.strokeStyle='#263649';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(width-right,yy);ctx.stroke();ctx.fillText(v.toFixed(2),left-7,yy+4);
+ }
+ ctx.textAlign='center';
+ const utc=t=>new Date(t).toISOString().slice(11,16)+'Z';
+ ctx.fillText(utc(first),x(first),height-8);
+ if(first!==last)ctx.fillText(utc(last),x(last),height-8);
+ for(const [field,color] of [['balance','#74b7d0'],['equity','#e7b75b']]){
+  ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2;ctx.beginPath();
+  data.forEach((p,i)=>{if(!i||p.time-data[i-1].time>300000)ctx.moveTo(x(p.time),y(p[field]));else ctx.lineTo(x(p.time),y(p[field]));});ctx.stroke();
+  if(data.length===1||data.length<12)data.forEach(p=>{ctx.beginPath();ctx.arc(x(p.time),y(p[field]),2.5,0,Math.PI*2);ctx.fill();});
+ }
+}
+drawEquity();
+window.addEventListener('resize',drawEquity);
