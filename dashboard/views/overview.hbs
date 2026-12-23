@@ -1,18 +1,18 @@
 <div class="status-banner" id="worker-status">
-  <div><span class="eyebrow">TRADING WORKER</span><h2>{{#if worker}}{{worker.id}}{{else}}No worker connected{{/if}}</h2>
-  <p>{{#if worker}}{{worker.accountMode}} account · {{worker.account_server}} · {{worker.symbol}}{{else}}Start the Windows worker with its configured credentials to connect MT5.{{/if}}</p></div>
+  <div><span class="eyebrow">MT5 CONNECTION</span><h2>{{#if worker}}{{worker.id}}{{else}}No worker connected{{/if}}</h2>
+  <p>{{#if worker}}{{worker.accountMode}} account · {{worker.account_server}} · {{worker.symbol}}{{else}}The dashboard is ready. Connect the Windows worker to receive account data and trading activity.{{/if}}</p></div>
   <div class="status-right">{{#if worker.online}}<span class="badge green">● Online</span>{{else}}<span class="badge red">● Offline</span>{{/if}}
   {{#if worker}}<small>Last seen: {{worker.displaySeen}}</small>{{/if}}</div>
 </div>
 <div class="metrics" id="metrics">
   <div class="metric"><span>Account balance</span><strong>{{money worker.balance}} <small>{{worker.account_currency}}</small></strong><div>Broker-reported</div></div>
   <div class="metric"><span>Equity</span><strong>{{money worker.equity}}</strong><div>{{worker.account_currency}}</div></div>
-  <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Across connected workers</div></div>
-  <div class="metric"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Recent positions, up to 50</div></div>
+  <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Non-stopped runs</div></div>
+  <div class="metric"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records</div></div>
 </div>
 <div class="main-grid">
   <section class="panel" id="bot-control" data-state-key="{{worker.online}}:{{worker.canTrade}}:{{active.id}}:{{active.actual_state}}:{{active.desired_state}}">
-    <div class="panel-head"><div><h2>Bot control</h2><p>Choose a reviewed strategy and execution mode.</p></div><span class="badge muted">Sniper V1</span></div>
+    <div class="panel-head"><div><h2>Bot control</h2><p>Choose a reviewed strategy and execution mode.</p></div><a class="button secondary compact" href="/strategies">Strategies</a></div>
     {{#if active}}
     <div class="active-card">
       <div class="between"><h3>{{active.symbol}} / {{active.strategy_version_id}}</h3><span class="badge {{statusClass active.actual_state}}">{{active.actual_state}}</span></div>
@@ -36,7 +36,7 @@
       {{#unless canStart}}<div class="notice">Connect MT5 and the worker before starting a run.</div>{{/unless}}
       <form method="post" action="/runs" id="start-form" class="form-grid" {{#if canStart}} {{else}}data-disabled="true"{{/if}}>
         <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker_id" value="{{worker.id}}">
-        <div class="two"><label>Strategy<select name="strategy_version_id"><option value="sniper_v1">Sniper V1 · Nested FVG</option></select></label>
+        <div class="two"><label>Strategy<select name="strategy_version_id"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" disabled>Lowkey Pyramid V1 · Research only</option></select></label>
         <label>Instrument<select name="symbol"><option value="XAUUSD">XAUUSD</option><option value="XAUUSDm" selected>XAUUSDm</option><option value="XAUUSDc">XAUUSDc</option></select></label></div>
         <label>Execution mode<select name="mode" id="mode"><option value="signals">Signals only — no orders</option><option value="demo" {{#unless demoMode}}disabled{{/unless}}>Demo execution</option>{{#if realMode}}<option value="real">Real execution</option>{{/if}}</select></label>
         <div id="risk-fields" class="two hidden">
@@ -50,10 +50,12 @@
       </form>
     {{/if}}
   </section>
-  <section class="panel">
-    <div class="panel-head"><div><h2>Strategy registry</h2><p>Versioned trading rules</p></div><span class="badge green">Installed</span></div>
-    <div class="strategy-card"><div class="between"><h3>Sniper V1</h3><span class="badge muted">v1</span></div><p>Nested FVG retest</p><dl class="details"><div><dt>Market</dt><dd>Gold</dd></div><div><dt>Setup / entry</dt><dd>M15 / M5</dd></div><div><dt>SELL filter</dt><dd>H1 + H4 bearish</dd></div><div><dt>Exit</dt><dd>Structural SL / 2R TP</dd></div><div><dt>Maximum hold</dt><dd>8 hours</dd></div><div><dt>Daily cutoff</dt><dd>20:45 UTC</dd></div></dl></div>
-    <div class="notice">No other strategies or instruments are enabled. Live profitability has not been established.</div>
+  <section class="panel" aria-labelledby="registry-heading">
+    <div class="panel-head"><div><h2 id="registry-heading">Strategies</h2><p>Available models and research status</p></div><a class="button secondary compact" href="/strategies">View all</a></div>
+    <div class="strategy-list">
+      <article class="strategy-card strategy-summary"><div class="between"><h3>Sniper V1</h3><span class="badge green">Installed</span></div><p>Nested FVG retest · XAUUSD</p><div class="strategy-tags"><span>M15 / M5</span><span>Structural SL · 2R TP</span></div></article>
+      <article class="strategy-card strategy-summary"><div class="between"><h3>Lowkey Pyramid V1</h3><span class="badge amber">Research only</span></div><p>Fresh H1/H4 zones · M3 sweep and shift</p><div class="strategy-tags"><span>Model B</span><span>One add · Basket BE</span></div><p class="strategy-note">Signal monitor available separately. Execution is not yet integrated.</p></article>
+    </div>
   </section>
 </div>
 <section class="panel spaced" id="recent-activity">

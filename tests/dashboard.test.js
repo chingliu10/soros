@@ -74,3 +74,20 @@ test('private pages, worker auth, csrf, run lifecycle and exactly-once telemetry
   await heartbeat(app,{...online,events:[{...events[0],run_id:'foreign'}]}).expect(403);
  }finally{await pool.end();}
 });
+
+test('strategy catalogue is private and Lowkey remains non-executable',async()=>{
+ const {app,pool}=setup();
+ try{
+  await request(app).get('/strategies').expect(302);
+  await heartbeat(app,online).expect(200);
+  const {a,csrf}=await login(app);
+  const catalog=await a.get('/strategies').expect(200);
+  assert.match(catalog.text,/Lowkey Pyramid V1/);
+  assert.match(catalog.text,/Research only/);
+  assert.match(catalog.text,/Not integrated/);
+  const overview=await a.get('/').expect(200);
+  assert.match(overview.text,/value="lowkey_v1" disabled/);
+  await a.post('/runs').type('form').send({csrf,worker_id:'mt5-01',strategy_version_id:'lowkey_v1',symbol:'XAUUSDm',mode:'signals'}).expect(400);
+  assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
+ }finally{await pool.end();}
+});

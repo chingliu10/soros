@@ -59,12 +59,12 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,secureCook
   const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
   const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2;
   const canStart=!!worker&&worker.online&&!active;
-  return {title:page==='trades'?'Trades':page==='logs'?'Activity log':'Overview',page,worker,workers,active,canStart,realMode,
+  return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
     demoMode,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
     events,decisions,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
     performance:d.performance,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
  }
- for(const [route,page] of [['/','overview'],['/trades','trades'],['/logs','logs']])
+ for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/trades','trades'],['/logs','logs']])
   app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(),req,page)));
  app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(),req,'overview')));
  app.post('/runs',auth,csrf,async(req,res)=>{await repo.createRun(req.body,adminUser);res.redirect('/');});
