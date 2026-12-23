@@ -35,3 +35,17 @@ The holdout validation expects Deriv candle data and contract metadata, not Exne
 ## Limitations
 
 OHLC simulation approximates quotes and intrabar execution. It does not reproduce real tick paths, latency, slippage, minimum lot sizing, margin constraints, or live account execution. Missing history and gap handling introduce uncertainty. Historical holdout results are not prospective demo results or proof of live profitability. Live strategy integration and demo validation remain separate work.
+
+## Forward demo-feed monitor
+
+The separate read-only `mt5_lowkey_monitor.py` reuses the C2_FRESH signal detector on closed native M1/M3/H1/H4 candles from the connected Exness demo terminal. It does not simulate or execute Model B basket entries, additions or exits. It refuses non-demo accounts and requires the expected broker server.
+
+From the repository root on the Windows MT5 machine:
+
+```cmd
+python research\lowkey\mt5_lowkey_monitor.py --self-test
+python research\lowkey\mt5_lowkey_monitor.py --symbol XAUUSDm --server Exness-MT5Trial9
+python research\lowkey\mt5_lowkey_monitor.py --symbol XAUUSDm --server Exness-MT5Trial9 --watch
+```
+
+The default first command after the self-test evaluates one completed M3 bar; `--watch` logs each newly completed M3 bar while running. Logs go to `%USERPROFILE%\soros_worker\lowkey-monitor\events.jsonl`. Stop the monitor with Ctrl+C. The default 30-day candle window must contain enough warm-up data and synchronized recent candles. Wait messages may appear when history is unavailable, clocks disagree, or the market is closed. The structural stop buffer retains the original research 0.01 price increment; broker-specific sizing and execution are not yet implemented. Forward detection on Exness has not been validated against live trading results.
