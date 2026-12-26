@@ -1,0 +1,46 @@
+<section class="panel">
+ <div class="panel-head"><div><h2>Historical research</h2><p>Frozen Lowkey Pyramid V1 · Deriv XAUUSD · historical minute candles</p></div><span class="badge amber">Offline · no orders</span></div>
+ <p class="notice">This is a batch historical backtest with minute-close playback, not true tick-by-tick replay. It uses the documented 25-hour final signal cutoff, estimated bid/ask execution, continuous sizing and 0.05R extra cost per deployed risk. The requested range must include sufficient historical coverage and the dataset must have at least seven days of prior warm-up. Results are expressed in R, not real-account dollars.</p>
+ {{#if datasets}}
+ <form method="post" action="/research" class="form-grid">
+  <input type="hidden" name="csrf" value="{{csrf}}">
+  <label>Strategy<select name="strategy"><option value="lowkey_v1">Lowkey Pyramid V1 — frozen</option></select></label>
+  <label>Dataset<select name="dataset" required>{{#each datasets}}<option value="{{this}}">{{this}}</option>{{/each}}</select></label>
+  <label>Start (UTC)<input type="date" name="start" required></label>
+  <label>End exclusive (UTC)<input type="date" name="end" required></label>
+  <button class="button primary">Run historical test</button>
+ </form>
+ {{else}}<p class="empty-state">No local datasets. Place a reviewed Deriv XAUUSD candle ZIP in the configured replay-data directory, then refresh.</p>{{/if}}
+</section>
+{{#if job}}
+<section class="panel spaced" id="research-result">
+ <div class="panel-head"><div><h2>Run: {{job.start}} — {{job.end}}</h2><p>{{job.dataset}}</p></div><span class="badge {{statusClass job.state}}">{{job.state}}</span></div>
+ {{#if (eq job.state "running")}}<p>Research running. This does not block existing trading runs. <a href="/research?id={{job.id}}">Refresh status</a>.</p>{{/if}}
+ {{#if job.detail}}<pre>{{job.detail}}</pre>{{/if}}
+ {{#if (eq job.state "interrupted")}}<p>No confirmed result was saved. A previous process may have been interrupted; check the VPS diagnostics log before rerunning.</p>{{/if}}
+ {{#if result}}
+ <p>{{result.broker}} · {{result.model}} · Signal cutoff {{result.signal_cutoff_utc}}</p>
+ <div class="metrics">
+  <div class="metric"><span>Stress-adjusted P/L</span><strong>{{result.net}}R</strong></div>
+  <div class="metric"><span>Maximum drawdown</span><strong>{{result.dd}}R</strong></div>
+  <div class="metric"><span>Resolved / scheduled</span><strong>{{result.resolved}} / {{result.scheduled}}</strong><div>{{result.unknown}} unknown paths</div></div>
+  <div class="metric"><span>Win rate (resolved)</span><strong>{{result.win_pct}}%</strong></div>
+ </div>
+ <section class="panel spaced replay-player" data-run="{{job.id}}" data-zone="{{zone}}">
+   <div class="panel-head"><div><h2>Historical playback</h2><p>Minute-close prices and frozen simulated campaign events. Not live trading.</p></div><span class="badge amber" id="replay-clock">Loading tape</span></div>
+   <div class="metrics"><div class="metric"><span>Simulated market time</span><strong id="playback-time">—</strong></div><div class="metric"><span>Closed stress-adjusted R</span><strong id="playback-r">0.000R</strong></div><div class="metric"><span>Last event</span><strong id="playback-event">—</strong></div></div>
+   <canvas class="equity-chart" id="replay-candles" aria-label="Historical one-minute candlestick playback"></canvas>
+   <div class="actions"><button type="button" class="button primary" id="playback-toggle" disabled>Play</button><button type="button" class="button secondary" id="playback-step" disabled>Next candle</button><label>Speed<select id="playback-speed"><option value="1">1 bar/s</option><option value="10" selected>10 bars/s</option><option value="100">100 bars/s</option></select></label><label>Jump to chunk<select id="playback-jump"></select></label></div>
+   <p class="small" id="playback-detail"></p><script src="/assets/replay.js" defer></script>
+ </section>
+ <p class="small">Dataset SHA-256: {{result.dataset_sha256}}</p>
+ <details><summary>Data coverage and code identity</summary><pre>{{json result.coverage}}{{json result.code_sha256}}</pre></details>
+ <div class="table-scroll"><table><thead><tr><th>Signal (display zone)</th><th>Side</th><th>Added legs</th><th>Exit</th><th>Outcome</th><th>Net stress R</th></tr></thead><tbody>
+ {{#each result.trades}}<tr><td>{{at}}</td><td>{{side}}</td><td>{{adds}}</td><td>{{exit}}</td><td>{{status}} · {{reason}}</td><td>{{result_R}}</td></tr>{{else}}<tr><td colspan="6">No scheduled campaigns.</td></tr>{{/each}}
+ </tbody></table></div>
+ {{/if}}
+</section>
+{{/if}}
+<section class="panel spaced" id="research-history"><h2>Previous research runs</h2><div class="table-scroll"><table><thead><tr><th>Dataset</th><th>UTC start</th><th>UTC end</th><th>Status</th></tr></thead><tbody>
+ {{#each jobs}}<tr><td><a href="/research?id={{id}}">{{dataset}}</a></td><td>{{start}}</td><td>{{end}}</td><td>{{state}}</td></tr>{{else}}<tr><td colspan="4">No historical jobs yet.</td></tr>{{/each}}
+</tbody></table></div></section>

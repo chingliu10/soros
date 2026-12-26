@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
         api.account_info=lambda:SimpleNamespace(login=2,server='demo',trade_mode=0)
         self.assertIsNone(account_snapshot(api,acct)['positions'])
     def test_lowkey_signal_run_control_and_drain(self):
-        self.assertTrue(load_strategy('lowkey_v1').SIGNALS_ONLY)
+        self.assertTrue(load_strategy('lowkey_v1').DEMO_ONLY)
         ac=SimpleNamespace(login=1,server='demo',trade_mode=0,currency='USD',balance=100,equity=100,profit=0,trade_allowed=True,trade_expert=True)
         term=SimpleNamespace(connected=True,trade_allowed=False)
         mt5=SimpleNamespace(ACCOUNT_TRADE_MODE_DEMO=0,account_info=lambda:ac,terminal_info=lambda:term,positions_get=lambda:())
@@ -82,3 +82,4 @@ class Tests(unittest.TestCase):
     def test_legacy_execution(self):
         runtime.tests()
 if __name__=='__main__':unittest.main()
+

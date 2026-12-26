@@ -1,17 +1,17 @@
 # SOROS
 **Algorithmic trading research and execution platform — v0.1.0**
 
-An auditable control plane for Sniper V1 (nested FVG) and Lowkey V1 (read-only C2_FRESH signals) on XAUUSD through MetaTrader 5. The strategy, broker requests, risk calculations, worker supervisor and web control panel are separate modules. Only the gold symbols XAUUSD, XAUUSDm and XAUUSDc are accepted in this release.
+An auditable control plane for Sniper V1 (nested FVG) and Lowkey V1 (C2_FRESH signals and two-leg demo candidate) on XAUUSD through MetaTrader 5. The strategy, broker requests, risk calculations, worker supervisor and web control panel are separate modules. Only the gold symbols XAUUSD, XAUUSDm and XAUUSDc are accepted in this release.
 
 ## Scope / status
 
 - Express + Handlebars dashboard, PostgreSQL, authenticated worker API, per-run immutable parameters.
-- Up to eight independently enrolled workers; one non-drained run per worker. Sniper V1 supports its existing execution modes. Lowkey V1 supports demo-account signals only.
+- One non-drained run per worker. Sniper V1 retains its execution modes; Lowkey V1 supports demo signals and a separately implemented demo-only basket runner.
 - Signals (no orders), demo account execution, and deliberately gated real account execution. Real is **off by default**. Actual real broker execution has not been tested.
-- Persistent local position state, verified SL/TP, one position per symbol, diagnostics, order history, and replay-safe event ingestion.
+- Persistent local position state, verified SL/TP, one Sniper position or one Lowkey basket per account, diagnostics, order history, and replay-safe event ingestion.
 - Pause new entries or drain and stop without intentionally abandoning a tracked open position.
 - All trading decisions/controls execute locally on the Windows worker. Closing the dashboard does not kill the child. An expired control lease pauses new entries; existing position management continues if the terminal, process, permissions and market are available.
-- A separate integrated backtesting screen/job runner, Lowkey order execution, same-account multi-strategy order coordination, aggregate portfolio risk, and automatic live-rollout policy are future releases. The frozen strategy logic is already importable by research scripts. No backtest result is a promise of profitability.
+- An offline Lowkey historical lab with minute-close visual playback is included. Chronological tick replay, Sniper replay, same-account multi-strategy order coordination and aggregate portfolio risk are not included. The frozen strategy logic is already importable by research scripts. No backtest result is a promise of profitability.
 
 ## Architecture
 ```text
@@ -58,7 +58,7 @@ pm2 save
 Configure pm2 startup using your server's normal deployment practices. This starts only the dashboard, not a broker session.
 
 ## 2. Windows worker setup
-Install MT5, connect the intended account, select the correct gold symbol, and enable Algo Trading / external Python trading for execution modes. Stop and drain the old standalone script before switching to SOROS; do not run two independent execution workers on the same account/symbol. If a prior script has a tracked open position or unresolved order, reconcile it with that script first.
+Install MT5, connect the intended account, select the correct gold symbol, and enable Algo Trading / external Python trading for execution modes. Stop and drain the old standalone script before switching to SOROS; do not run two independent execution workers on the same account. If a prior script has a tracked open position or unresolved order, reconcile it with that script first.
 
 CMD:
 ```cmd
@@ -81,7 +81,7 @@ Once heartbeat arrives, log in to the dashboard. Start a signals run to verify t
 
 The dashboard includes **Positions** (all broker-reported open account positions, including non-SOROS trades) and **Analytics** (account balance/equity snapshots, plus closed SOROS results grouped by strategy, execution mode and currency). Monitoring is read-only; an unavailable or stale position snapshot is not treated as zero positions. Equity samples are stored once per minute for the broker/account/mode/currency and the chart displays up to 180 observations. This is not a reconstruction of earlier account history or strategy-specific equity.
 
-After updating an existing installation, stop the idle worker and dashboard, run `npm run migrate`, then restart the dashboard and worker. If any execution run exists, drain it before intentionally stopping services. The additive tables require the migration before the updated dashboard starts. Existing strategy definitions remain unchanged. One run per enrolled worker; Lowkey is read-only and concurrent executable runs for the same broker account and symbol are prohibited.
+After updating an existing installation, stop the idle worker and dashboard, run `npm run migrate`, then restart the dashboard and worker. If any execution run exists, drain it before intentionally stopping services. The additive tables require the migration before the updated dashboard starts. Existing strategy definitions remain unchanged. One run per enrolled worker; Lowkey demo execution is a candidate; concurrent executable runs for the same broker account (including different symbols) are prohibited.
 
 ### Parallel signal runs
 
@@ -95,7 +95,7 @@ Make a separate `engine/worker-lowkey.env` from the existing worker configuratio
 
 With no active runs, stop the old worker and dashboard, apply `npm run migrate`, then restart both. In a separate CMD window within `engine`, run `python -m soros_engine.agent --env worker-lowkey.env`. Verify both workers appear online. Choose `mt5-01` and Sniper V1 in signals mode; select `mt5-02` and Lowkey V1 in signals mode. Each worker has independent credentials, local state, leases, start/pause/drain control, and event history. Account and position views follow the selected worker; strategy performance is separated by account, strategy and mode. Multiple Python connections to the same live MT5 terminal have not been tested in this environment.
 
-Lowkey is not an order-execution strategy yet: its runner reuses the closed-candle C2_FRESH signal monitor, enforces the assigned demo login/server, and does not submit orders. The database prohibits duplicate same-account/symbol/strategy signal runs and concurrent executable runs on the same account and symbol. The existing Sniper engine's protective controls are unchanged. Simultaneous order execution for both strategies requires an additional coordinated execution design and demo verification.
+Lowkey signals remain read-only; the separate demo runner implements the basket lifecycle. The database prohibits duplicate same-account/strategy signal runs and concurrent executable runs on the same account. Simultaneous demo execution requires separate broker accounts, independent MT5 installations, and demo verification.
 
 ### Background operation
 After manual setup and demo verification, open PowerShell under the same logged-in Windows user and run from the repository root:
@@ -134,3 +134,54 @@ Node tests use an in-memory PostgreSQL-compatible test adapter (not a substitute
 Add a separate reviewed version module under engine/soros_engine/strategies, with a stable ID, read-only evaluate method, explicit exit policy and model metadata. Register it in the allowlisted registry and the database migration, add tests and review state/magic-number isolation before deployment. Existing open positions keep their original strategy/run identity. Never let the dashboard upload or execute arbitrary Python code.
 
 Code in this repository is owned by its authors; public visibility alone is not an open-source license grant.
+
+
+## SOROS next-generation execution foundation (review branch)
+
+These changes preserve frozen strategy rules and add a separate demo-only Lowkey order path.
+
+### One machine registration, additional signal slots
+
+Keep the existing primary worker ID and token. After draining all runs and stopping legacy supervisors (including manually launched mt5-02), set `SOROS_WORKER_SLOTS=3` in the existing `engine/worker.env`. From the engine directory:
+
+```cmd
+py -m soros_engine.slots --env worker.env
+```
+
+The primary ID remains unchanged; additional IDs are automatically derived (`mt5-01__slot2`, `mt5-01__slot3`, etc.). Each gets a separate deterministic HMAC credential, state directory, process and log without adding manually generated tokens to the dashboard. The server only accepts these slots under a configured/registered primary worker and only accepts read-only signal runs from them. The launcher script used by the scheduled task now invokes the slot supervisor. Turn on multiple slots only after checking that concurrent readers can connect to your MT5 terminal; this was not tested on a Windows terminal here. One slot is the default and matches the prior setup. Additional executable runs on the same account remain prohibited. For another MT5 account, use a different terminal installation, a registered primary and an independent local data path; never switch the account while a run is active.
+
+The credentials are still machine-level secrets. Do not share `worker.env`. Revoking/rotating the primary token revokes all its derived slot credentials. Legacy workers keep their independently configured tokens. Existing disabled or unresolved runs are not abandoned or automatically migrated.
+
+### Display time zone
+
+The dashboard defaults to Africa/Dar_es_Salaam and offers UTC, Berlin, London and New York. All stored instants, data requests, strategy cutoffs and lease checks remain UTC. Only presentation changes. Broker candle boundaries remain native to their source; do not re-bucket H4 bars to the viewer's local time. Individual diagnostic payloads may still display raw UTC. Berlin and US session offsets are date-aware (DST).
+
+### Historical research (offline, not a live or tick replay)
+
+Install the extra dependencies into the same interpreter configured as `SOROS_REPLAY_PYTHON` (default: python on PATH):
+
+```cmd
+py -m pip install -r engine/requirements.txt -r research/lowkey/requirements.txt
+```
+
+Place a **reviewed** historical Deriv XAUUSD ZIP with metadata and native M1/M3/H1/H4 candles in `replay-data\` at the repository root. The full January–August 2026 Deriv holdout archive used for the whitepaper is compatible. Keep datasets private; the ZIP is not committed. Optional environment variables: `SOROS_REPLAY_DATA_DIR`, `SOROS_REPLAY_JOBS_DIR`, `SOROS_REPLAY_PYTHON` (an executable path, not a shell command).
+
+Open **Historical research**, select the dataset and UTC dates. An isolated offline Python process runs the existing frozen Lowkey C2_FRESH / B_ONE_ADD / BASKET_BE_2R functions; returns R-normalized results, unknown-price-path penalties, drawdown, source and code hashes, month coverage, signal and exit timestamps. The batch job also creates a minute-close playback tape. The player reveals candles and simulated events as its clock advances; it is not MT5 tick replay. Refresh the completed job page to load the player. It checks start warmup, month presence, end availability and M1/M3 consistency, but does not establish that every intra-month bar is present. Missing paths are penalized as unknown, not counted as wins. Calendar boundary convention matches the whitepaper (end exclusive, final 25 hours reserved for exit data). Results are not actual currency profit. No MT5 order interface is used. The report and logs remain under `replay-runs`. An interrupted process requires operator inspection before rerunning; do not start a second dashboard instance against the same job directory.
+
+The new Lowkey demo adapter uses actual bid/ask quotes and broker fills, so it will not exactly reproduce historical OHLC assumptions. It uses one initial leg, at most one add, a common break-even/2R reference, and a time exit. Minimum-lot/risk checks and uncertain-order reconciliation are conservative. No Windows broker integration test has been run. Chronological bid/ask tick replay and Sniper replay remain future work.
+
+See [execution platform design](docs/execution-platform-vnext.md) for the next release gates. No updates have been automatically deployed to a VPS.
+
+
+### Multiple demo accounts without more tokens
+
+Keep the primary machine registration. If you need Sniper and Lowkey to execute simultaneously, log into different **demo** accounts in separate MT5 installations and set the exact primary terminal path. In `engine/worker.env`, set the optional extra demo-terminal JSON list (example paths and IDs only):
+
+```ini
+SOROS_TERMINAL=C:/MT5/Primary/terminal64.exe
+SOROS_DEMO_TERMINALS_JSON=[{"terminal":"C:/MT5/Lowkey/terminal64.exe","symbol":"XAUUSDm","login":"123456","server":"Your-Demo-Server"}]
+```
+
+The same supervisor derives demo-slot credentials, checks expected account identity, and starts independent agents, each with its own state and logs. These slots cannot execute real orders. A unique account-level database guard and a local account lock prevent multiple SOROS execution runs on one account, even across symbol aliases. Do not use a separate script or manually trade the same demo account during the test. No operator is prompted to generate a new token for a new strategy.
+
+Before installing this update, drain existing runs and reconcile pending broker orders. Stop old supervisors and the dashboard, install dependencies with `npm ci` and the Python requirements above, then run `npm run migrate`. The new account exclusivity index will reject conflicting active order-writing runs; resolve them rather than deleting records. Restart the dashboard and the slots supervisor (or existing scheduled task). Verify each worker's account, permissions and fresh heartbeat before selecting demo execution. Test broker entry, both protective levels, add, pause, restart, drain and reconciliation on demo before relying on it. The scheduled task and broker integration have not been tested on the VPS.

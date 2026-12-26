@@ -84,6 +84,8 @@ def probe(symbol,terminal):
         if not a or not t or not t.connected:raise RuntimeError('MT5 is not connected')
         if not mt5.symbol_select(symbol,True):raise RuntimeError('Configured symbol not available in MT5')
         account=account_snapshot(mt5,a)
+        if os.getenv('SOROS_DEMO_SLOT')=='1' and (account.get('mode')!=0 or account.get('login')!=os.getenv('SOROS_EXPECTED_LOGIN') or account.get('server')!=os.getenv('SOROS_EXPECTED_SERVER')):
+            raise RuntimeError('Configured demo terminal login/server mismatch')
         algo=bool(a.trade_allowed and a.trade_expert and t.trade_allowed and not getattr(t,'tradeapi_disabled',False))
         return account,algo
     finally:mt5.shutdown()
@@ -121,9 +123,12 @@ class Agent:
                 (run['mode']=='signals' or (run['mode']=='demo' and self.account.get('mode')==0) or
                  (run['mode']=='real' and real_arm(self.account))))
     def launch(self,run):
+        if os.getenv('SOROS_SIGNAL_SLOT')=='1' and run['mode']!='signals':raise ValueError('Derived slots are signals only')
+        if os.getenv('SOROS_DEMO_SLOT')=='1' and (run['mode']=='real' or self.account.get('mode')!=0 or run['account_login']!=os.getenv('SOROS_EXPECTED_LOGIN') or run['account_server']!=os.getenv('SOROS_EXPECTED_SERVER')):raise ValueError('Assigned demo terminal only')
         strategy=load_strategy(run['strategy_version_id'])
-        if getattr(strategy,'SIGNALS_ONLY',False) and (run['mode']!='signals' or self.account.get('mode')!=0):
-            raise ValueError('Lowkey supports read-only demo-account signal monitoring only')
+        if getattr(strategy,'SIGNALS_ONLY',False) and run['mode']!='signals':raise ValueError('Strategy is read-only')
+        if getattr(strategy,'DEMO_ONLY',False) and (run['mode'] not in ('signals','demo') or self.account.get('mode')!=0):
+            raise ValueError('Lowkey requires the assigned demo account')
         if run['symbol']!=self.symbol or run['mode'] not in ('signals','demo','real'):raise ValueError('Unsupported worker symbol or mode')
         if not self.account_matches(run):raise RuntimeError('Worker account identity or execution mode mismatch')
         c,t,out=self.paths(run);self.lease('PAUSE')
@@ -273,3 +278,4 @@ def main():
     root=os.getenv('SOROS_DATA_DIR') or str(Path.home()/'soros_worker'/worker)
     Agent(url,worker,token,symbol,root,os.getenv('SOROS_TERMINAL') or None).run()
 if __name__=='__main__':main()
+

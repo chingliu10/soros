@@ -14,10 +14,10 @@ from types import SimpleNamespace
 import numpy as np
 UTC=timezone.utc
 from .core.common import stamp, SafetyStop, NotReady
+from .core.account_gate import account_lock_path, require_exclusive_account
 from .strategies.registry import load_strategy
 from .core.risk import (valid,dec,rounded,same_price,protect_prices,valid_protection,
                         entry_kind,calc_risk,size_volume)
-from .brokers.monitoring import account_snapshot
 from .brokers.mt5 import filling_options,check_request,deal_request,positions,pending_orders,side_of
 from .strategies.sniper.v1 import (nested_signals,full_containment,event_row,bias_timeline,context_at,
     policy_deadline,passes_bias,LATENCY_MS,MODEL)
@@ -181,7 +181,8 @@ class Bot:
         account=None;algo=False
         try:
             ac=self.verify_account(False);term=self.mt5.terminal_info();online=True
-            account=account_snapshot(self.mt5,ac)
+            account=dict(login=str(ac.login),server=str(ac.server),mode=int(ac.trade_mode),currency=str(ac.currency),
+                         balance=float(getattr(ac,'balance',0)),equity=float(getattr(ac,'equity',0)))
             algo=bool(ac.trade_allowed and ac.trade_expert and term.trade_allowed and not getattr(term,'tradeapi_disabled',False))
         except NotReady:online=False
         self.store.log('ENGINE_HEARTBEAT',connected=online,account=account,algo_allowed=algo,control=self.control(),
@@ -359,6 +360,8 @@ class Bot:
             return False
         if pending or state.get('halt'):return False
         if ps or pending_orders(self.mt5,self.symbol):return False
+        try:require_exclusive_account(self.mt5)
+        except SafetyStop:return False
         return True
     def make_entry(self,plan,close_ms):
         self.require_entry_enabled()
@@ -376,6 +379,7 @@ class Bot:
             return True
         self.verify_account(True)
         if positions(m,self.symbol) or pending_orders(m,self.symbol):raise SafetyStop('Symbol already has a position or active order')
+        require_exclusive_account(m)
         if float(tick.ask-tick.bid)>a.max_spread:raise SafetyStop('Spread exceeds configured cap')
         order_type=entry_kind(m,s)
         vol,loss=size_volume(m,self.symbol,info,s,entry,stop,a.risk_money,a.max_lots,a.max_slippage)
@@ -397,6 +401,7 @@ class Bot:
             raise SafetyStop('Current estimated risk exceeds cap')
         self.verify_account(True)
         if positions(m,self.symbol) or pending_orders(m,self.symbol):raise SafetyStop('Position appeared before submission')
+        require_exclusive_account(m)
         if nowms()-close_ms>ENTRY_GAP_MS:raise SafetyStop('Order window expired before submission')
         self.require_entry_enabled()
         intent=dict(kind='entry',comment=comment,side=s,stop=stop,initial_tp=target,volume=vol,
@@ -544,7 +549,7 @@ def main():
     import MetaTrader5 as mt5
     if not (mt5.initialize(a.terminal) if a.terminal else mt5.initialize()):
         raise SystemExit('MT5 initialize failed: '+str(mt5.last_error()))
-    st=None
+    st=None;account_lock=None
     try:
         acct=mt5.account_info();term=mt5.terminal_info()
         if acct is None or term is None:raise SafetyStop('No account/terminal context')
@@ -582,6 +587,7 @@ def main():
         # Stable lock/state across restarts and arbitrary working directories.
         suffix='signals' if a.mode=='signals' else 'execution'
         root=Path.home()/'nested_fvg_bot'/('%s_%s_%s_%s'%(acct.login,safe_server,a.symbol,suffix))
+        if a.mode!='signals':account_lock=Lock(account_lock_path(acct.login,acct.server))
         st=Store(root,a.telemetry_file)
         if a.control_file and a.mode!='signals':
             old_run=st.data.get('managed_run_id')
@@ -610,6 +616,7 @@ def main():
         raise SystemExit(1)
     finally:
         if st:st.lock.close()
+        if account_lock:account_lock.close()
         mt5.shutdown()
 
 
