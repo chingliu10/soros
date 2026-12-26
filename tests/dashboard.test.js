@@ -157,3 +157,45 @@ test('enrolled workers run different strategy signals in parallel, with isolated
   await a.post('/runs').type('form').send({...first,worker_id:'mt5-02',mode:'demo',...limits}).expect(302);
  }finally{await pool.end();}
 });
+
+
+test('one machine token derives read-only slots; timezone preference persists',async()=>{
+ const {slotToken,formatTime}=require('../dashboard/app');
+ const {app,pool}=setup();
+ try{
+  const slot='mt5-01__slot2',derived=slotToken(token,slot);
+  assert.notEqual(derived,token);
+  const beat=request(app).post('/api/worker/'+slot+'/heartbeat');
+  await beat.set('Authorization','Bearer '+token).send(online).expect(401);
+  await request(app).post('/api/worker/'+slot+'/heartbeat').set('Authorization','Bearer '+derived).send(online).expect(200);
+  const {a,csrf}=await login(app);
+  const page=await a.get('/').expect(200);
+  assert.match(page.text,/mt5-01__slot2/);
+  const form={csrf,worker_id:slot,strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'demo',risk_money:'10',max_lots:'.01',max_spread:'.5',max_slippage:'.1'};
+  await a.post('/runs').type('form').send(form).expect(409);
+  await a.post('/runs').type('form').send({...form,mode:'signals'}).expect(302);
+  const response=await request(app).post('/api/worker/'+slot+'/heartbeat').set('Authorization','Bearer '+derived).send(online).expect(200);
+  assert.equal(response.body.run.mode,'signals');
+  assert.match(formatTime('2026-12-26T10:00:00Z','Africa/Dar_es_Salaam'),/13:00:00/);
+  assert.match(formatTime('2026-12-26T10:00:00Z','Europe/Berlin'),/11:00:00/);
+  assert.match(formatTime('2026-07-01T10:00:00Z','Europe/Berlin'),/12:00:00/);
+  await a.post('/settings/timezone').type('form').send({csrf,zone:'bad'}).expect(400);
+  await a.post('/settings/timezone').type('form').send({csrf,zone:'UTC'}).expect(302);
+  assert.match((await a.get('/').expect(200)).text,/value="UTC" selected/);
+ }finally{await pool.end();}
+});
+
+test('historical screen requires admin and rejects invalid data and strategies',async()=>{
+ const {app,pool}=setup();
+ try{
+  await request(app).get('/research').expect(302);
+  const {a,csrf}=await login(app);
+  const page=await a.get('/research').expect(200);
+  assert.match(page.text,/Offline · no orders/);
+  await a.post('/research').type('form').send({csrf:'bad',strategy:'lowkey_v1'}).expect(403);
+  await a.post('/research').type('form').send({csrf,strategy:'sniper_v1'}).expect(400);
+  await a.post('/research').type('form').send({csrf,strategy:'lowkey_v1',dataset:'../unsafe.zip',start:'2024-01-01',end:'2024-12-31'}).expect(400);
+  const {date}=require('../dashboard/research');
+  assert.throws(()=>date('2026-02-30'),/valid UTC date/);
+ }finally{await pool.end();}
+});

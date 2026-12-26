@@ -6,8 +6,8 @@ $logDir = Join-Path $env:USERPROFILE "soros_worker"
 New-Item -ItemType Directory -Force $logDir | Out-Null
 $python = (Get-Command py -ErrorAction SilentlyContinue)
 if ($python) {
-  & $python.Source -m soros_engine.agent --env worker.env *>> (Join-Path $logDir "supervisor.log")
+  & $python.Source -m soros_engine.slots --env worker.env *>> (Join-Path $logDir "supervisor.log")
 } else {
-  & python -m soros_engine.agent --env worker.env *>> (Join-Path $logDir "supervisor.log")
+  & python -m soros_engine.slots --env worker.env *>> (Join-Path $logDir "supervisor.log")
 }
 exit $LASTEXITCODE

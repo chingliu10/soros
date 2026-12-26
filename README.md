@@ -134,3 +134,40 @@ Node tests use an in-memory PostgreSQL-compatible test adapter (not a substitute
 Add a separate reviewed version module under engine/soros_engine/strategies, with a stable ID, read-only evaluate method, explicit exit policy and model metadata. Register it in the allowlisted registry and the database migration, add tests and review state/magic-number isolation before deployment. Existing open positions keep their original strategy/run identity. Never let the dashboard upload or execute arbitrary Python code.
 
 Code in this repository is owned by its authors; public visibility alone is not an open-source license grant.
+
+
+## SOROS next-generation execution foundation (review branch)
+
+These additive changes do not alter the Sniper or Lowkey strategy rules or enable new broker order paths.
+
+### One machine registration, additional signal slots
+
+Keep the existing primary worker ID and token. After draining all runs and stopping legacy supervisors (including manually launched mt5-02), set `SOROS_WORKER_SLOTS=3` in the existing `engine/worker.env`. From the engine directory:
+
+```cmd
+py -m soros_engine.slots --env worker.env
+```
+
+The primary ID remains unchanged; additional IDs are automatically derived (`mt5-01__slot2`, `mt5-01__slot3`, etc.). Each gets a separate deterministic HMAC credential, state directory, process and log without adding manually generated tokens to the dashboard. The server only accepts these slots under a configured/registered primary worker and only accepts read-only signal runs from them. The launcher script used by the scheduled task now invokes the slot supervisor. Turn on multiple slots only after checking that concurrent readers can connect to your MT5 terminal; this was not tested on a Windows terminal here. One slot is the default and matches the prior setup. Additional executable runs on the same account/symbol remain prohibited. For another MT5 account, use a different terminal installation, a registered primary and an independent local data path; never switch the account while a run is active.
+
+The credentials are still machine-level secrets. Do not share `worker.env`. Revoking/rotating the primary token revokes all its derived slot credentials. Legacy workers keep their independently configured tokens. Existing disabled or unresolved runs are not abandoned or automatically migrated.
+
+### Display time zone
+
+The dashboard defaults to Africa/Dar_es_Salaam and offers UTC, Berlin, London and New York. All stored instants, data requests, strategy cutoffs and lease checks remain UTC. Only presentation changes. Broker candle boundaries remain native to their source; do not re-bucket H4 bars to the viewer's local time. Individual diagnostic payloads may still display raw UTC. Berlin and US session offsets are date-aware (DST).
+
+### Historical research (offline, not a live or tick replay)
+
+Install the extra dependencies into the same interpreter configured as `SOROS_REPLAY_PYTHON` (default: python on PATH):
+
+```cmd
+py -m pip install -r engine/requirements.txt -r research/lowkey/requirements.txt
+```
+
+Place a **reviewed** historical Deriv XAUUSD ZIP with metadata and native M1/M3/H1/H4 candles in `replay-data\` at the repository root. The full January–August 2026 Deriv holdout archive used for the whitepaper is compatible. Keep datasets private; the ZIP is not committed. Optional environment variables: `SOROS_REPLAY_DATA_DIR`, `SOROS_REPLAY_JOBS_DIR`, `SOROS_REPLAY_PYTHON` (an executable path, not a shell command).
+
+Open **Historical research**, select the dataset and UTC dates. An isolated offline Python process runs the existing frozen Lowkey C2_FRESH / B_ONE_ADD / BASKET_BE_2R functions; returns R-normalized results, unknown-price-path penalties, drawdown, source and code hashes, month coverage, signal and exit timestamps. This is a batch job, not a candle-by-candle or tick playback UI. It checks start warmup, month presence, end availability and M1/M3 consistency, but does not establish that every intra-month bar is present. Missing paths are penalized as unknown, not counted as wins. Calendar boundary convention matches the whitepaper (end exclusive, final 25 hours reserved for exit data). Results are not actual currency profit. No MT5 order interface is used. The report and logs remain under `replay-runs`. An interrupted process requires operator inspection before rerunning; do not start a second dashboard instance against the same job directory.
+
+The existing Sniper execution path is unchanged. Lowkey currently remains signals-only in MT5. A faithful basket execution adapter (including partial fills, minimum lot, aggregate risk, common protection and recovery) and chronological bid/ask tick replay for **both** strategies require further development and Windows demo integration tests.
+
+See [execution platform design](docs/execution-platform-vnext.md) for the next release gates. No updates have been automatically deployed to a VPS.

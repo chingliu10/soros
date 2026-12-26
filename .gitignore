@@ -16,3 +16,7 @@ worker.env
 engine/worker.env
 # Additional worker credentials
 worker-*.env
+
+
+replay-data/
+replay-runs/

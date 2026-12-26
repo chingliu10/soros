@@ -35,7 +35,7 @@ async function poll(){
   const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history','research-result','research-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
@@ -76,7 +76,7 @@ function drawEquity(){
   const v=min+(max-min)*i/4,yy=y(v);ctx.strokeStyle='#263649';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(width-right,yy);ctx.stroke();ctx.fillText(v.toFixed(2),left-7,yy+4);
  }
  ctx.textAlign='center';
- const utc=t=>new Date(t).toISOString().slice(11,16)+'Z';
+ const utc=t=>new Intl.DateTimeFormat('en-GB',{timeZone:canvas.dataset.zone||'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'}).format(new Date(t));
  ctx.fillText(utc(first),x(first),height-8);
  if(first!==last)ctx.fillText(utc(last),x(last),height-8);
  for(const [field,color] of [['balance','#74b7d0'],['equity','#e7b75b']]){
@@ -87,3 +87,4 @@ function drawEquity(){
 }
 drawEquity();
 window.addEventListener('resize',drawEquity);
+

@@ -121,6 +121,7 @@ class Agent:
                 (run['mode']=='signals' or (run['mode']=='demo' and self.account.get('mode')==0) or
                  (run['mode']=='real' and real_arm(self.account))))
     def launch(self,run):
+        if os.getenv('SOROS_SIGNAL_SLOT')=='1' and run['mode']!='signals':raise ValueError('Derived slots are signals only')
         strategy=load_strategy(run['strategy_version_id'])
         if getattr(strategy,'SIGNALS_ONLY',False) and (run['mode']!='signals' or self.account.get('mode')!=0):
             raise ValueError('Lowkey supports read-only demo-account signal monitoring only')
@@ -273,3 +274,4 @@ def main():
     root=os.getenv('SOROS_DATA_DIR') or str(Path.home()/'soros_worker'/worker)
     Agent(url,worker,token,symbol,root,os.getenv('SOROS_TERMINAL') or None).run()
 if __name__=='__main__':main()
+
