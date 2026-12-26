@@ -4,10 +4,10 @@ function wire(){
  function changeMode(){
   if(!mode)return;
   const lowkey=strategy&&strategy.value==='lowkey_v1';
-  if(lowkey)mode.value='signals';
+  if(lowkey&&mode.value==='real')mode.value='signals';
   for(const opt of mode.options){
    if(opt.dataset.originalDisabled===undefined)opt.dataset.originalDisabled=String(opt.disabled);
-   opt.disabled=opt.dataset.originalDisabled==='true'||(lowkey&&opt.value!=='signals');
+   opt.disabled=opt.dataset.originalDisabled==='true'||(lowkey&&opt.value==='real');
   }
   const trade=mode.value!=='signals';
   const risk=document.querySelector('#risk-fields'),real=document.querySelector('#real-fields');
@@ -35,11 +35,11 @@ async function poll(){
   const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history','research-result','research-history'];
+  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','run-history','performance','trade-history','decision-history','execution-history','research-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
-   if(current&&next&&!current.querySelector('details[open]'))current.replaceWith(next);
+   if(current&&next&&!current.querySelector('details[open]')&&!current.querySelector('.replay-player'))current.replaceWith(next);
   }
   const current=document.getElementById('bot-control'),next=doc.getElementById('bot-control');
   if(current&&next&&current.dataset.stateKey!==next.dataset.stateKey&&!current.contains(document.activeElement)&&!edited){

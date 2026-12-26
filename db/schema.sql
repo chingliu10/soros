@@ -71,3 +71,9 @@ INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
 VALUES ('lowkey_v1','lowkey','1','C2_FRESH_SIGNALS_ONLY',
 '{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["H1","H4"],"confirmation":"M3","execution_enabled":false}')
 ON CONFLICT DO NOTHING;
+
+
+-- Serialize all broker-order runs per account, regardless of symbol alias.
+-- Keep the older narrower index for backward-safe migration.
+CREATE UNIQUE INDEX IF NOT EXISTS account_one_order_writer ON bot_runs(account_login,account_server) WHERE actual_state <> 'stopped' AND mode <> 'signals';
+UPDATE strategy_versions SET manifest = '{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["H1","H4"],"confirmation":"M3","execution_enabled":true,"execution_modes":["signals","demo"],"model":"C2_FRESH_B_ONE_ADD_BASKET_BE_2R","real_execution_verified":false}'::jsonb WHERE id='lowkey_v1';

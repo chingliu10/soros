@@ -20,18 +20,18 @@ function slotToken(token,slotId){return crypto.createHmac('sha256',token).update
 const money=x=>x==null?'—':Number(x).toFixed(2);
 const fmtEvent=e=>{const p=e.payload||{};return p.reason||p.outcome||p.action||p.side||p.message||((p.ticket!=null)?'Ticket '+p.ticket:'');};
 function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorkers={},secureCookie=false,researchOptions={}}){
- if(!adminUser||!adminPassword||!workerId||!workerToken||!/^[a-zA-Z0-9_-]{1,50}$/.test(workerId)||workerId.includes('__slot'))throw new Error('Admin and worker credentials must be configured.');
+ if(!adminUser||!adminPassword||!workerId||!workerToken||!/^[a-zA-Z0-9_-]{1,50}$/.test(workerId)||/(?:__slot|__demo)/.test(workerId))throw new Error('Admin and worker credentials must be configured.');
  const enrolled=new Map([[workerId,workerToken]]);
  if(Object.keys(extraWorkers).length>7)throw new Error('At most eight workers may be enrolled');
  for(const [id,token] of Object.entries(extraWorkers)){
-  if(id.includes('__slot')||enrolled.has(id)||!/^[a-zA-Z0-9_-]{1,50}$/.test(id)||typeof token!=='string'||token.length<32||token.includes('REPLACE_')||[...enrolled.values()].includes(token))
+  if(/(?:__slot|__demo)/.test(id)||enrolled.has(id)||!/^[a-zA-Z0-9_-]{1,50}$/.test(id)||typeof token!=='string'||token.length<32||token.includes('REPLACE_')||[...enrolled.values()].includes(token))
    throw new Error('Configure a unique additional worker ID and token of at least 32 characters');
   enrolled.set(id,token);
  }
  function derivedSlot(id){
   if(typeof id!=='string')return null;
-  const m=/^([a-zA-Z0-9_-]{1,50})__slot([2-8])$/.exec(id);
-  return m&&enrolled.has(m[1])?{parent:m[1],token:slotToken(enrolled.get(m[1]),id)}:null;
+  const m=/^([a-zA-Z0-9_-]{1,50})__(slot|demo)([2-8])$/.exec(id);
+  return m&&enrolled.has(m[1])?{parent:m[1],role:m[2],token:slotToken(enrolled.get(m[1]),id)}:null;
  }
  function credential(id){return enrolled.get(id)||derivedSlot(id)?.token;}
  function selectedWorker(value){return typeof value==='string'&&credential(value)?value:workerId;}
@@ -74,8 +74,9 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  app.get('/healthz',(req,res)=>res.json({status:'ok'}));
  app.post('/api/worker/:id/heartbeat',async(req,res)=>{
   if(!credential(req.params.id)||!same(req.get('Authorization'),'Bearer '+credential(req.params.id)))throw err('Unauthorized',401);
-  // Derived slots run read-only strategies only, even if the terminal allows trading.
-  const body=derivedSlot(req.params.id)?{...req.body,algo_allowed:false,real_armed:false}:req.body;
+  // Derived signal slots are read-only; derived demo slots cannot arm real trading.
+  const role=derivedSlot(req.params.id)?.role;
+  const body=role?{...req.body,algo_allowed:role==='demo'&&req.body.account?.mode===0&&req.body.algo_allowed===true,real_armed:false,online:req.body.online===true&&(role!=='demo'||req.body.account?.mode===0)}:req.body;
   res.json(await repo.heartbeat(req.params.id,body));
  });
  function viewData(d,req,page){
@@ -109,7 +110,9 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,page)));
  app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,'overview')));
  app.post('/runs',auth,csrf,async(req,res)=>{if(!credential(req.body.worker_id))throw err('Unknown or unenrolled worker',400);
-  if(derivedSlot(req.body.worker_id)&&req.body.mode!=='signals')throw err('Additional slots are signal-only; select the primary execution worker.',409);await repo.createRun(req.body,adminUser);res.redirect('/?worker='+encodeURIComponent(req.body.worker_id));});
+  const role=derivedSlot(req.body.worker_id)?.role;
+  if(role==='slot'&&req.body.mode!=='signals')throw err('This slot is signal-only.',409);
+  if(role==='demo'&&req.body.mode==='real')throw err('Derived account slots are demo-only.',409);await repo.createRun(req.body,adminUser);res.redirect('/?worker='+encodeURIComponent(req.body.worker_id));});
  app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));});
  app.get('/research',auth,(req,res)=>{
   const job=req.query.id?lab.read(req.query.id):null;
@@ -121,6 +124,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
    updatedAt:formatTime(new Date(),req.zone)});
  });
  app.post('/research',auth,csrf,(req,res)=>res.redirect('/research?id='+lab.start(req.body)));
+ app.get('/api/research/:id/tape',auth,(req,res)=>res.json(lab.tape(req.params.id,req.query.chunk)));
  app.use((req,res)=>res.status(404).send('Not found'));
  app.use((e,req,res,next)=>{
   const status=e.status||500;

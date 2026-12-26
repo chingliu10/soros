@@ -16,7 +16,7 @@ function normalizeRun(body,w){
  const mode=body.mode,symbol=body.symbol;
  if(!MODES.has(mode)||!SYMBOLS.has(symbol)||!['sniper_v1','lowkey_v1'].includes(body.strategy_version_id))throw err('Select an installed strategy and supported gold symbol.');
  validateAccount(w);
- if(body.strategy_version_id==='lowkey_v1'&&(mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey currently supports demo-account signals only. No orders.',409);
+ if(body.strategy_version_id==='lowkey_v1'&&(mode==='real'||Number(w.account_mode)!==0))throw err('Lowkey supports signals and demo execution only.',409);
  if(w.symbol!==symbol && w.symbol!==null)throw err('Selected symbol does not match the worker-configured MT5 symbol.');
  if(mode==='demo'&&Number(w.account_mode)!==0)throw err('This worker is not connected to a demo account.',409);
  if(mode!=='signals'&&!w.algo_allowed)throw err('Enable MT5 Algo Trading and Python trading permissions first.',409);
@@ -70,8 +70,8 @@ function repository(pool){
    if((await c.query("SELECT id FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped'",[w.id])).rowCount)throw err('Drain the existing run before creating another.',409);
    const sameAccount=r.mode==='signals'?
     await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND strategy_version_id=$4 AND mode='signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol,r.strategy_version_id]):
-    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND mode<>'signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol]);
-   if(sameAccount.rowCount)throw err('A conflicting run already exists on this broker account and symbol.',409);
+    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND mode<>'signals' AND actual_state<>'stopped'",[r.account_login,r.account_server]);
+   if(sameAccount.rowCount)throw err('A conflicting run already exists on this broker account.',409);
    const id=randomUUID();
    try{await c.query(`INSERT INTO bot_runs(id,worker_id,strategy_version_id,symbol,mode,account_login,account_server,account_currency,risk_money,max_lots,max_spread,max_slippage,desired_state,actual_state)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running','requested')`,[id,w.id,r.strategy_version_id,r.symbol,r.mode,r.account_login,r.account_server,r.account_currency,r.risk_money,r.max_lots,r.max_spread,r.max_slippage]);}catch(e){if(e.code==='23505')throw err('A conflicting active run already exists.',409);throw e;}
@@ -89,7 +89,7 @@ function repository(pool){
     const w=(await c.query('SELECT * FROM workers WHERE id=$1',[r.worker_id])).rows[0];validateAccount(w);
     if(w.account_login!==r.account_login||w.account_server!==r.account_server)throw err('Worker account changed',409);
     if(r.mode!=='signals'&&!w.algo_allowed)throw err('MT5 automatic trading is disabled',409);
-    if(r.strategy_version_id==='lowkey_v1'&&(r.mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey can resume only on the assigned demo account.',409);
+    if(r.strategy_version_id==='lowkey_v1'&&(r.mode==='real'||Number(w.account_mode)!==0))throw err('Lowkey can resume only on the assigned demo account.',409);
     if(r.mode==='demo'&&Number(w.account_mode)!==0)throw err('Worker is not on demo',409);
     if(r.mode==='real'&&(Number(w.account_mode)!==2||!w.real_armed||confirm!==('LIVE '+r.account_login+' '+r.account_server)))throw err('Real resume requires local arm and exact live confirmation.',409);
    }
@@ -157,3 +157,4 @@ function repository(pool){
  };
 }
 module.exports={repository,normalizeRun,err};
+

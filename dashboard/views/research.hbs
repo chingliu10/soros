@@ -1,6 +1,6 @@
 <section class="panel">
  <div class="panel-head"><div><h2>Historical research</h2><p>Frozen Lowkey Pyramid V1 · Deriv XAUUSD · historical minute candles</p></div><span class="badge amber">Offline · no orders</span></div>
- <p class="notice">This is a batch historical backtest, not true tick-by-tick visual replay. It uses the documented 25-hour final signal cutoff, estimated bid/ask execution, continuous sizing and 0.05R extra cost per deployed risk. The requested range must include sufficient historical coverage and the dataset must have at least seven days of prior warm-up. Results are expressed in R, not real-account dollars.</p>
+ <p class="notice">This is a batch historical backtest with minute-close playback, not true tick-by-tick replay. It uses the documented 25-hour final signal cutoff, estimated bid/ask execution, continuous sizing and 0.05R extra cost per deployed risk. The requested range must include sufficient historical coverage and the dataset must have at least seven days of prior warm-up. Results are expressed in R, not real-account dollars.</p>
  {{#if datasets}}
  <form method="post" action="/research" class="form-grid">
   <input type="hidden" name="csrf" value="{{csrf}}">
@@ -26,6 +26,13 @@
   <div class="metric"><span>Resolved / scheduled</span><strong>{{result.resolved}} / {{result.scheduled}}</strong><div>{{result.unknown}} unknown paths</div></div>
   <div class="metric"><span>Win rate (resolved)</span><strong>{{result.win_pct}}%</strong></div>
  </div>
+ <section class="panel spaced replay-player" data-run="{{job.id}}" data-zone="{{zone}}">
+   <div class="panel-head"><div><h2>Historical playback</h2><p>Minute-close prices and frozen simulated campaign events. Not live trading.</p></div><span class="badge amber" id="replay-clock">Loading tape</span></div>
+   <div class="metrics"><div class="metric"><span>Simulated market time</span><strong id="playback-time">—</strong></div><div class="metric"><span>Closed stress-adjusted R</span><strong id="playback-r">0.000R</strong></div><div class="metric"><span>Last event</span><strong id="playback-event">—</strong></div></div>
+   <canvas class="equity-chart" id="replay-candles" aria-label="Historical one-minute candlestick playback"></canvas>
+   <div class="actions"><button type="button" class="button primary" id="playback-toggle" disabled>Play</button><button type="button" class="button secondary" id="playback-step" disabled>Next candle</button><label>Speed<select id="playback-speed"><option value="1">1 bar/s</option><option value="10" selected>10 bars/s</option><option value="100">100 bars/s</option></select></label><label>Jump to chunk<select id="playback-jump"></select></label></div>
+   <p class="small" id="playback-detail"></p><script src="/assets/replay.js" defer></script>
+ </section>
  <p class="small">Dataset SHA-256: {{result.dataset_sha256}}</p>
  <details><summary>Data coverage and code identity</summary><pre>{{json result.coverage}}{{json result.code_sha256}}</pre></details>
  <div class="table-scroll"><table><thead><tr><th>Signal (display zone)</th><th>Side</th><th>Added legs</th><th>Exit</th><th>Outcome</th><th>Net stress R</th></tr></thead><tbody>

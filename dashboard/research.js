@@ -34,6 +34,29 @@ function research({dataDir=process.env.SOROS_REPLAY_DATA_DIR||path.join(ROOT,'re
   if(fs.existsSync(path.join(dir,'error.txt')))detail=fs.readFileSync(path.join(dir,'error.txt'),'utf8').slice(0,1000);
   return {...job,state:active===id?'running':detail?'failed':'interrupted',detail};
  }
+ function tape(id,chunk){
+  const job=read(id);
+  if(job.state!=='complete')throw err('Playback not ready.',409);
+  const dir=path.join(jobsDir,id,'tape'),indexPath=path.join(dir,'index.json');
+  if(!fs.existsSync(indexPath))throw err('This older run has no minute tape. Run the historical test again.',404);
+  const index=JSON.parse(fs.readFileSync(indexPath,'utf8'));
+  if(chunk===undefined){
+   // Trade outcomes become visible at their historical timestamps in the player.
+   const events=[];
+   for(const t of job.result.trades){
+    if(t.status!=='RESOLVED'&&t.status!=='FILLED_UNKNOWN')continue;
+    events.push({t:t.t,type:'ENTRY',side:t.side,price:t.entry_price});
+    const times=String(t.add_times||'').split(';').filter(Boolean).map(Number);
+    const prices=String(t.add_prices||'').split(';').filter(Boolean).map(Number);
+    times.forEach((time,i)=>events.push({t:time,type:'ADD',side:t.side,price:prices[i]}));
+    events.push({t:t.exit_time??t.reserve,type:t.status==='RESOLVED'?'EXIT':'UNKNOWN',side:t.side,reason:t.reason,net:t.stress_R});
+   }
+   events.sort((a,b)=>a.t-b.t);
+   return {...index,events};
+  }
+  if(typeof chunk!=='string'||!/^\d{1,5}$/.test(chunk)||Number(chunk)>=index.chunks.length)throw err('Invalid playback chunk.');
+  return JSON.parse(fs.readFileSync(path.join(dir,'chunk-'+String(Number(chunk)).padStart(5,'0')+'.json'),'utf8'));
+ }
  function recent(){
   if(!fs.existsSync(jobsDir))return [];
   const ids=fs.readdirSync(jobsDir,{withFileTypes:true}).filter(x=>x.isDirectory()&&ID.test(x.name)).sort((a,b)=>fs.statSync(path.join(jobsDir,b.name)).mtimeMs-fs.statSync(path.join(jobsDir,a.name)).mtimeMs).slice(0,30);
@@ -72,6 +95,6 @@ function research({dataDir=process.env.SOROS_REPLAY_DATA_DIR||path.join(ROOT,'re
   });
   return id;
  }
- return {datasets,recent,read,start};
+ return {datasets,recent,read,start,tape};
 }
 module.exports={research,date};

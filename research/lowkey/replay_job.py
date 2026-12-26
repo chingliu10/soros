@@ -4,6 +4,7 @@ No broker API, no live trading. Uses exactly the original research functions.
 Dates are UTC, end exclusive; original 25h entry cutoff, seven-day warm-up.
 """
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -106,6 +107,31 @@ def run(source, start, end):
                 stress_R=equity,max_drawdown_R=dd,trades=trades)
 
 
+def write_tape(source, start, end, out):
+    """Immutable, minute-close playback for the offline report (not tick simulation)."""
+    a,b=base.stamp(start),base.stamp(end)
+    directory=Path(out).parent/"tape"
+    directory.mkdir(parents=True,exist_ok=True)
+    chunk=[];index=[];count=0
+    def flush():
+        if not chunk:return
+        k=len(index)
+        (directory/f"chunk-{k:05d}.json").write_text(json.dumps(chunk,separators=(",",":"),allow_nan=False),encoding="utf8")
+        index.append(dict(chunk=k,first=chunk[0][0],last=chunk[-1][0],count=len(chunk)))
+        chunk.clear()
+    with zipfile.ZipFile(source) as z:
+        import io
+        with io.TextIOWrapper(z.open("XAUUSD_M1.csv"),encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                t=int(row["time"])
+                if a<=t<b:
+                    chunk.append([t+60,*[float(row[k]) for k in ("open","high","low","close")]])
+                    count+=1
+                    if len(chunk)==720:flush()
+    flush()
+    (directory/"index.json").write_text(json.dumps(dict(chunks=index,count=count,time_basis="UTC_M1_CLOSE"),separators=(",",":")),encoding="utf8")
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--zip",required=True)
@@ -115,6 +141,8 @@ def main():
     a=p.parse_args()
     result=run(a.zip,a.start,a.end)
     out=Path(a.out)
+    write_tape(a.zip,a.start,a.end,out)
+    if file_hash(a.zip)!=result["dataset_sha256"]:raise ValueError("Dataset changed while preparing playback")
     tmp=out.with_suffix(".tmp")
     tmp.write_text(json.dumps(result,allow_nan=False,indent=2),encoding="utf8")
     tmp.replace(out)
