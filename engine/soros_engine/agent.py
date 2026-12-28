@@ -6,7 +6,7 @@ from urllib.parse import urlparse,quote
 from .runtime import Lock
 from .brokers.monitoring import account_snapshot
 from .core.common import stamp
-from .strategies.registry import load_strategy
+from .strategies.registry import load_strategy, STRATEGIES
 from .managed_slots import ManagedSignalSlots,same_demo
 
 def ms():return int(time.time()*1000)
@@ -152,6 +152,7 @@ class Agent:
         environ=os.environ.copy()
         environ.pop('SOROS_WORKER_TOKEN',None);environ.pop('SOROS_API_URL',None)
         # Child's Python interpreter and module are locally installed; no remote code or shell command.
+        self.state['may_have_started']=True;self.save()
         with out.open('ab') as f:
             self.proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=f,stderr=f,env=environ,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
@@ -160,7 +161,7 @@ class Agent:
         self.status='starting';self.report_state='starting';self.detail='Starting local strategy process'
         self.retry_at=ms()+15000
     def adopt_run(self,run):
-        self.state.update(run=run,pid=None,offset=0,drained=False,last_engine=None,attempts=0)
+        self.state.update(run=run,pid=None,offset=0,drained=False,last_engine=None,attempts=0,may_have_started=False)
         self.save();self.lease('PAUSE');self.retry_at=0
     def collect(self):
         run=self.state.get('run')
@@ -217,7 +218,7 @@ class Agent:
             self.status='idle' if self.online else 'offline'
         body=dict(account=self.account,symbol=self.symbol,online=self.online,algo_allowed=self.algo,
                   real_armed=False if self.managed_expected else real_arm(self.account),status=self.status,detail=self.detail,run=report,events=events,
-                  managed_slots_v1=self.slots is not None)
+                  managed_slots_v1=self.slots is not None,supported_strategies=list(STRATEGIES))
         if self.managed_expected is not None:body['algo_allowed']=False
         result=api_call(self.url,self.id,self.token,body)
         if result.get('accepted')!=len(events):raise RuntimeError('Incomplete telemetry acknowledgement')
@@ -243,6 +244,12 @@ class Agent:
         elif not local:self.adopt_run(desired)
         else:self.state['run']=desired;self.save()
         if self.state.get('drained'):return
+        # Tracking runs never submit orders. A stopped, exited/never-started
+        # tracking process can acknowledge drain without launching obsolete code.
+        # Execution may acknowledge without a child only if we have explicit
+        # durable evidence that this run never attempted to spawn a process.
+        if desired['desired_state']=='stopped' and not alive and (desired['mode']=='signals' or self.state.get('may_have_started') is False):
+            self.state['drained']=True;self.save();self.detail='Run stopped without an active strategy process';return
         action={'running':'RUN','paused':'PAUSE','stopped':'DRAIN'}.get(desired['desired_state'],'PAUSE')
         if alive:
             # Maintain management while paused/disconnected. Fresh lease required for entries.
