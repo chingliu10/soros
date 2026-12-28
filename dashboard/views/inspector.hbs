@@ -1,0 +1,33 @@
+<section class="panel inspection-picker">
+ <form method="get" action="/inspector"><input type="hidden" name="worker" value="{{selectedWorkerId}}">
+  <label for="inspect-run">Strategy run · {{selectedWorkerId}}</label>
+  <div class="inspection-controls"><select id="inspect-run" name="run">{{#each runChoices}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}} · {{mode}} · {{actual_state}} · {{created}}</option>{{else}}<option value="">No recorded runs</option>{{/each}}</select><button class="button secondary">Inspect run</button></div>
+ </form>
+</section>
+<div id="inspector-state">
+ {{#if inspectedRun}}
+ <section class="panel spaced"><div class="panel-head"><div><h2>{{inspection.runName}}</h2><p>{{inspectedRun.symbol}} · {{inspectedRun.mode}} · {{selectedWorkerId}} · actual {{inspectedRun.actual_state}} / desired {{inspectedRun.desired_state}}</p></div><span class="badge {{statusClass inspectedRun.actual_state}}">{{inspection.status}}</span></div>
+  <div class="inspection-grid">
+   <div class="inspection-stat"><span>Signals reported (run)</span><strong>{{inspection.signals}}</strong></div>
+   <div class="inspection-stat"><span>Fills confirmed (run)</span><strong>{{inspection.fills}}</strong></div>
+   <div class="inspection-stat"><span>Last evaluated candle</span><strong>{{#if inspection.latest}}{{inspection.latest.bar}}{{else}}Not reported{{/if}}</strong></div>
+   <div class="inspection-stat"><span>Last decision age (seconds)</span><strong>{{#if inspection.latest}}{{inspection.latestAge}}{{else}}—{{/if}}</strong></div>
+  </div>
+  {{#if inspection.latest}}<div class="inspection-decision"><span class="badge {{statusClass inspection.latest.payload.outcome}}">{{inspection.latest.payload.outcome}}</span><h3>{{inspection.latest.summary}}</h3><p class="small">{{inspection.latest.when}} · {{inspection.latest.stage}}</p></div>{{else}}<p class="inspection-decision">No bar decision has been received for this run. Worker connectivity alone does not prove the strategy evaluated a candle.</p>{{/if}}
+  {{#if inspection.newest}}<p class="small">Latest engine event: {{inspection.newest.event_type}} · {{inspection.newest.summary}} · {{inspection.newest.when}}</p>{{/if}}
+ </section>
+ <div class="inspection-two spaced">
+  <section class="panel"><div class="panel-head"><div><h2>Reported setup evidence</h2><p>{{#if inspection.latestOpportunity}}Latest Moses opportunity: {{inspection.latestOpportunity.bar}}. This is historical evidence for that event, not necessarily an active setup.{{else}}From the latest reported decision, where available.{{/if}}</p></div></div>
+  {{#each inspection.evidence}}<div class="inspection-evidence"><div><strong>{{name}}</strong><p class="small">{{detail}}</p></div><span class="badge muted">{{value}}</span></div>{{else}}<p class="small">No structured evidence has been reported. Missing evidence is not treated as a failed rule.</p>{{/each}}
+  </section>
+  <section class="panel"><div class="panel-head"><div><h2>Observed counts</h2><p>Run lifetime counts are event counts, not distinct campaigns. Stage and outcome distributions use only the latest {{inspection.sampleSize}} events.</p></div></div>
+   {{#each inspection.counts}}<div class="inspection-evidence"><span>{{name}}</span><strong>{{count}}</strong></div>{{else}}<p class="small">No events yet.</p>{{/each}}
+   {{#if inspection.stages}}<h3>Recent opportunity stages</h3>{{#each inspection.stages}}<div class="inspection-evidence"><span>{{name}}</span><strong>{{count}}</strong></div>{{/each}}{{/if}}
+   {{#if inspection.outcomes}}<h3>Recent decision outcomes</h3>{{#each inspection.outcomes}}<div class="inspection-evidence"><span>{{name}}</span><strong>{{count}}</strong></div>{{/each}}{{/if}}
+  </section>
+ </div>
+ <section class="panel spaced"><div class="panel-head"><div><h2>Decisions and execution timeline</h2><p>Latest {{inspection.sampleSize}} authenticated events for this run. UTC. Expand any event to see exact evidence.</p></div></div>
+ <div class="table-scroll"><table><thead><tr><th>Recorded time</th><th>Event</th><th>Decision / reason</th><th>Details</th></tr></thead><tbody>{{#each inspection.events}}<tr><td>{{when}}</td><td><span class="badge {{statusClass event_type}}">{{event_type}}</span></td><td>{{summary}}<p class="small">{{stage}} {{setup}}</p></td><td><details><summary>Evidence</summary><pre>{{json payload}}</pre></details></td></tr>{{else}}<tr><td colspan="4" class="empty">No telemetry yet</td></tr>{{/each}}</tbody></table></div>
+ </section>
+ {{else}}<section class="panel spaced"><h2>No strategy run on this worker</h2><p class="small">Select a worker with a current or historical run to inspect its actual events.</p></section>{{/if}}
+</div>

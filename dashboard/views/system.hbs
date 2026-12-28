@@ -1,4 +1,5 @@
 <section id="system-status">
+  {{#if activeReplay}}<div class="panel system-card system-operation"><h2>Historical replay in progress</h2><p>{{activeReplay.progress.detail}}</p><p class="small">New strategy runs are temporarily blocked until replay ends.</p><a class="button secondary" href="/replay?worker={{selectedWorkerId}}&amp;job={{activeReplay.id}}">View replay</a></div>{{/if}}
   <div class="system-heading"><div><h2>System health</h2><p class="small">Automatically refreshed every 5 seconds. All timestamps are UTC.</p></div><span class="system-pill {{#if managerAvailable}}green{{else}}amber{{/if}}">{{managerStatus}}</span></div>
   <div class="system-grid">
     <article class="panel system-card"><p class="small">Dashboard</p><strong>{{dashboardStatus}}</strong><p class="small">Supervisor: {{managerStatus}}</p><p class="small">Last heartbeat: {{managerSeen}}</p></article>

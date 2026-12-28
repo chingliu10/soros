@@ -67,6 +67,19 @@ function repository(pool){
   ]);
   return {workers:workers.rows,runs:runs.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows,mosesEvents:mosesEvents.rows,snapshot:snapshots.rows[0]||null,samples:samples.rows.reverse()};
  },
+ async inspect(workerId,runId){
+  const runs=(await pool.query('SELECT * FROM bot_runs WHERE worker_id=$1 ORDER BY created_at DESC LIMIT 100',[workerId])).rows;
+  const run=runId?runs.find(r=>r.id===runId):runs.find(r=>r.actual_state!=='stopped')||runs[0];
+  if(runId&&!run)throw err('Run not found for this worker.',404);
+  if(!run)return {runs,run:null,events:[],totals:[],latestDecision:null,latestOpportunity:null};
+  const [events,totals,latestDecision,latestOpportunity]=await Promise.all([
+   pool.query('SELECT * FROM events WHERE run_id=$1 AND worker_id=$2 ORDER BY occurred_at DESC,event_id DESC LIMIT 250',[run.id,workerId]),
+   pool.query('SELECT event_type, COUNT(*) AS count FROM events WHERE run_id=$1 AND worker_id=$2 GROUP BY event_type',[run.id,workerId]),
+   pool.query("SELECT * FROM events WHERE run_id=$1 AND worker_id=$2 AND event_type='BAR_DECISION' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",[run.id,workerId]),
+   pool.query("SELECT * FROM events WHERE run_id=$1 AND worker_id=$2 AND event_type='MOSES_OPPORTUNITY' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",[run.id,workerId])
+  ]);
+  return {runs,run,events:events.rows,totals:totals.rows,latestDecision:latestDecision.rows[0]||null,latestOpportunity:latestOpportunity.rows[0]||null};
+ },
  async createRun(body,actor){
   return tx(async c=>{
    await gate(c);

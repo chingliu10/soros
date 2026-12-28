@@ -212,3 +212,47 @@ test('system manager is authenticated, has a separate maintenance gate and resyn
   await assert.rejects(acquireMaintenance(pool),/Stop and drain/);
  }finally{await pool.end();}
 });
+
+test('Inspector is private, worker scoped, and never invents missing setup evidence',async()=>{
+ const {app,pool}=setup({'mt5-02':'secondary-worker-token-more-than-32-characters'});
+ try{
+  await request(app).get('/inspector').expect(302);
+  await heartbeat(app,online).expect(200);
+  const token2='secondary-worker-token-more-than-32-characters';
+  await request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+token2).send(online).expect(200);
+  const {a,csrf}=await login(app);
+  const base={csrf,symbol:'XAUUSDm',mode:'signals'};
+  await a.post('/runs').type('form').send({...base,worker_id:'mt5-01',strategy_version_id:'moses_2024_v1'}).expect(302);
+  await a.post('/runs').type('form').send({...base,worker_id:'mt5-02',strategy_version_id:'lowkey_v1'}).expect(302);
+  const r=(await heartbeat(app,online).expect(200)).body.run;
+  const r2=(await request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+token2).send(online).expect(200)).body.run;
+  const at=new Date().toISOString();
+  await heartbeat(app,{...online,run:{id:r.id,state:'running'},events:[
+    {id:'1'.repeat(64),run_id:r.id,payload:{utc:at,event:'BAR_DECISION',strategy:'moses_2024_v1',bar_close_utc:at,stage:'NO_SIGNAL',outcome:'NO_SIGNAL'}},
+    {id:'2'.repeat(64),run_id:r.id,payload:{utc:at,event:'MOSES_OPPORTUNITY',stage:'CANDIDATE',parent_tf:'M15',structure_tf:'M5',parent_id:'parent-test',setup_id:'candidate-test',classification:'BOS',has_sweep:false,side:'BUY'}}
+  ]}).expect(200);
+  await request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+token2).send({...online,run:{id:r2.id,state:'running'},events:[
+    {id:'3'.repeat(64),run_id:r2.id,payload:{utc:at,event:'BAR_DECISION',strategy:'lowkey_v1',bar_close_utc:at,outcome:'NO_SIGNAL',reason:'OTHER_WORKER_SECRET_MARKER'}}
+  ]}).expect(200);
+  const html=(await a.get('/inspector?worker=mt5-01').expect(200)).text;
+  assert.match(html,/candidate-test/);assert.match(html,/Individual failed gates were not reported/);assert.match(html,/Not observed/);assert.doesNotMatch(html,/OTHER_WORKER_SECRET_MARKER/);
+  await a.get('/inspector?worker=mt5-01&run='+r2.id).expect(404);
+  assert.match((await a.get('/inspector?worker=mt5-02').expect(200)).text,/OTHER_WORKER_SECRET_MARKER/);
+ }finally{await pool.end();}
+});
+test('Replay routes require authentication and CSRF, validate date ranges and reject unfrozen strategies',async()=>{
+ const {app,pool}=setup();
+ try{
+  await request(app).get('/replay').expect(302);
+  const {a,csrf}=await login(app);
+  assert.match((await a.get('/replay').expect(200)).text,/Experimental paper trading/);
+  const good={strategy:'moses_2024_v1',symbol:'XAUUSDm',source:'mt5',model:'paper',start:'2025-01-01',end:'2026-01-01',balance:100,risk:1,rr:4,spread:.2,fee:0};
+  await a.post('/api/replay/start').send(good).expect(403);
+  await a.post('/api/replay/start').set('X-CSRF-Token',csrf).send({...good,strategy:'sniper_v1'}).expect(400);
+  await a.post('/api/replay/start').set('X-CSRF-Token',csrf).send({...good,start:'2025-02-30'}).expect(400);
+  await a.post('/api/replay/start').set('X-CSRF-Token',csrf).send({...good,end:'2027-01-01'}).expect(400);
+  await a.get('/api/replay/invalid/result').expect(404);
+  await a.post('/api/replay/upload?'+new URLSearchParams({...good,source:'zip'})).set('X-CSRF-Token',csrf).set('Content-Type','application/zip').send(Buffer.from('not a zip')).expect(400);
+  assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
+ }finally{await pool.end();}
+});

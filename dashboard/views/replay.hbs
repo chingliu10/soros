@@ -1,0 +1,38 @@
+<section class="panel" id="replay-lab" data-worker="{{selectedWorkerId}}" data-csrf="{{csrf}}" data-job="{{jobId}}">
+ <div class="panel-head"><div><h2>Replay configuration</h2><p>Historical closed-candle analysis. Virtual research only; never sends MT5 orders.</p></div><span class="badge muted">Offline simulation</span></div>
+ <form id="replay-form">
+  <div class="replay-form-grid">
+   <label>Strategy<select name="strategy"><option value="moses_2024_v1">Moses 2024 V1</option></select></label>
+   <label>Instrument<select name="symbol"><option value="XAUUSDm" {{#if (eq defaultSymbol 'XAUUSDm')}}selected{{/if}}>XAUUSDm</option><option value="XAUUSD" {{#if (eq defaultSymbol 'XAUUSD')}}selected{{/if}}>XAUUSD</option><option value="XAUUSDc" {{#if (eq defaultSymbol 'XAUUSDc')}}selected{{/if}}>XAUUSDc</option></select></label>
+   <label>Historical source<select name="source" id="replay-source"><option value="mt5">Local MT5 demo history</option><option value="zip">Upload historical ZIP</option></select></label>
+   <label>Mode<select name="model"><option value="signals">Frozen strategy — opportunities only</option><option value="paper">Experimental paper trading (separate rules)</option></select></label>
+   <label>Start date (UTC)<input type="date" name="start" value="2025-01-01" required></label>
+   <label>End date (exclusive UTC)<input type="date" name="end" value="2026-01-01" required></label>
+   <label>Virtual starting USD<input type="number" name="balance" value="100" min="1" max="1000000" step=".01" required></label>
+   <label>Risk per virtual entry (USD)<input type="number" name="risk" value="1" min=".01" step=".01" required></label>
+   <label>Target reward / risk<input type="number" name="rr" value="4" min=".1" max="10" step=".1" required></label>
+   <label>Assumed spread (gold price USD)<input type="number" name="spread" value=".20" min="0" max="10" step=".01" required></label>
+   <label>Fixed round-trip fee (USD)<input type="number" name="fee" value="0" min="0" step=".01" required></label>
+   <label id="replay-upload-field" class="hidden">Historical ZIP (max 48 MB)<input type="file" id="replay-archive" accept=".zip,application/zip"></label>
+  </div>
+  <p class="system-note" id="replay-source-note">Both replay sources require all strategy runs stopped/drained and temporarily block new starts to protect the shared VPS. MT5 history additionally requires the configured local demo worker and symbol. ZIP does not connect to MT5.</p>
+  <p class="small">Paper mode uses next contiguous M1 open, order-block stop, fixed virtual USD risk, one position at a time, assumed spread and stop-first ambiguity. No broker lot sizes, margin, leverage, swap, tick-level fills or multiple orders. All results are hypothetical; this is not Moses's actual execution system.</p>
+  <button class="button primary" type="submit" id="replay-start" {{#if replayBusy}}disabled{{/if}}>Start replay</button>
+  <span class="small" id="replay-form-status" role="status"></span>
+ </form>
+</section>
+<section class="panel spaced" id="replay-progress"><div class="panel-head"><div><h2>Replay status</h2><p id="replay-detail">{{#if job}}{{job.progress.detail}}{{else}}No replay started yet.{{/if}}</p></div><span id="replay-state" class="badge muted">{{#if job}}{{job.status}}{{else}}Idle{{/if}}</span></div><p class="small" id="replay-phase">{{#if job}}{{job.progress.phase}}{{/if}}</p><button class="button secondary hidden" id="replay-cancel">Cancel replay</button></section>
+<section class="panel spaced hidden" id="replay-results">
+ <div class="panel-head"><div><h2>Chronological playback</h2><p>Playback of the completed causal simulation. Jumps between recorded events; chart contains only M15 candles closed by the selected clock.</p></div><span class="badge muted" id="replay-clock">—</span></div>
+ <div class="replay-controls"><button class="button primary" id="replay-play">Play</button><button class="button secondary" id="replay-step">Step event</button><button class="button secondary" id="replay-reset">Reset</button><label>Speed <select id="replay-speed"><option value="1000">1 event/s</option><option value="200">5 events/s</option><option value="25">40 events/s</option></select></label></div>
+ <input id="replay-seek" type="range" min="0" max="0" value="0" aria-label="Replay event position">
+ <div class="inspection-grid" id="replay-metrics"></div>
+ <canvas id="replay-chart" aria-label="Historical M15 candlestick chart"></canvas>
+ <div class="inspection-decision" id="replay-event">Waiting for first event.</div>
+ <div class="table-scroll"><table><thead><tr><th>Time UTC</th><th>Event</th><th>Side</th><th>Price</th><th>Evidence / paper reason</th></tr></thead><tbody id="replay-events"></tbody></table></div>
+ <details id="replay-summary"><summary>Completed simulation report and data coverage (shows final results)</summary><div id="replay-final"></div></details>
+</section>
+<section class="panel spaced"><div class="panel-head"><div><h2>Recent local replay jobs</h2><p>Results remain on your VPS, separate from live trades.</p></div></div>
+ <div class="table-scroll"><table><thead><tr><th>Dates (UTC)</th><th>Instrument</th><th>Mode</th><th>Status</th><th></th></tr></thead><tbody>{{#each jobs}}<tr><td>{{config.start}} → {{config.end}}</td><td>{{config.symbol}}</td><td>{{config.model}}</td><td>{{status}}</td><td><a href="/replay?worker={{../selectedWorkerId}}&job={{id}}" class="button secondary compact">View</a></td></tr>{{else}}<tr><td colspan="5" class="empty">No replay jobs yet</td></tr>{{/each}}</tbody></table></div>
+</section>
+<script src="/assets/replay.js" defer></script>
