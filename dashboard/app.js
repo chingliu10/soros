@@ -4,6 +4,8 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {repository,err}=require('./store');
 const manager=require('../manager/state');
+const inspector=require('./inspector');
+const {createReplay}=require('./replay');
 function same(a,b){
  const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));
  return x.length===y.length&&crypto.timingSafeEqual(x,y);
@@ -22,7 +24,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   enrolled.set(id,token);
  }
  function selectedWorker(value){return typeof value==='string'&&enrolled.has(value)?value:workerId;}
- const app=express(),repo=repository(pool),sessions=new Map();
+ const app=express(),repo=repository(pool),sessions=new Map(),replay=createReplay(pool);
  app.disable('x-powered-by');app.engine('hbs',engine({extname:'.hbs',defaultLayout:'main',helpers:{
   eq:(x,y)=>x===y, json:x=>JSON.stringify(x,null,2), money,timeText,
   statusClass:s=>['running','online','success','PROTECTION_VERIFIED','POSITION_CLOSED','STRATEGY_PASSED','SIGNAL_REPORTED'].includes(s)?'green':['paused','requested','starting','draining','ENTRY_BLOCKED','ENTRY_WINDOW_EXPIRED'].includes(s)?'amber':['error','offline','SAFETY_STOP','HALT_NEW_ENTRIES','SIGNAL_SKIPPED'].includes(s)?'red':'muted'
@@ -85,6 +87,31 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  }
  for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/positions','positions'],['/trades','trades'],['/analytics','analytics'],['/logs','logs']])
   app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,page)));
+ app.get('/inspector',auth,async(req,res)=>{
+  const chosen=selectedWorker(req.query.worker),runId=typeof req.query.run==='string'?req.query.run:null;
+  const [d,i]=await Promise.all([repo.dashboard(chosen),repo.inspect(chosen,runId)]);
+  const base=viewData(d,req,'inspector');
+  res.render('inspector',{...base,title:'Strategy Inspector',inspection:inspector.summarize(i.run,i.events,i.totals,base.worker,i.latestDecision,i.latestOpportunity),
+   inspectedRun:i.run,runChoices:i.runs.map(r=>({...r,selected:i.run?.id===r.id,name:inspector.names[r.strategy_version_id]||r.strategy_version_id,created:timeText(r.created_at)}))});
+ });
+ app.get('/replay',auth,async(req,res)=>{
+  const base=viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,'replay');
+  const jobs=replay.recent(),jobId=typeof req.query.job==='string'?req.query.job:null;
+  const job=jobId?replay.get(jobId):jobs[0]||null;
+  res.render('replay',{...base,title:'Historical Replay',job,jobs,defaultSymbol:base.worker?.symbol||'XAUUSDm',jobId:job?.id||'',replayBusy:jobs.some(j=>['queued','running','cancelling'].includes(j.status))});
+ });
+ function replayCsrf(req,res,next){if(!same(req.get('X-CSRF-Token'),req.session.csrf))return next(err('Invalid session token.',403));next();}
+ app.post('/api/replay/start',auth,replayCsrf,async(req,res)=>{
+  if(!req.body||req.body.source!=='mt5')throw err('Select MT5 history or upload a ZIP.');
+  const worker=(await pool.query('SELECT * FROM workers WHERE id=$1',[selectedWorker(req.body.worker)])).rows[0];
+  res.status(202).json(await replay.start(req.body,null,worker));
+ });
+ app.post('/api/replay/upload',auth,replayCsrf,express.raw({type:'application/zip',limit:'48mb'}),async(req,res)=>{
+  res.status(202).json(await replay.start({...req.query,source:'zip'},req.body,null));
+ });
+ app.get('/api/replay/:id',auth,(req,res)=>res.json(replay.get(req.params.id)));
+ app.post('/api/replay/:id/cancel',auth,replayCsrf,(req,res)=>res.json(replay.cancel(req.params.id)));
+ app.get('/api/replay/:id/result',auth,(req,res)=>res.sendFile(replay.result(req.params.id)));
  async function systemView(req){
   const selected=selectedWorker(req.query.worker),base=viewData(await repo.dashboard(selected),req,'system');
   const [syncRows,gateRows,activeRows]=await Promise.all([
@@ -104,7 +131,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
    dashboardStatus:available?status.dashboard:'Online (not supervised)',databaseStatus:'Online',managerStarted:timeText(status?.startedAt),
    installed:status?.revision||v?.installed||'Not checked',latest:v?.latest||'Not checked',checkedAt:timeText(v?.checkedAt),versionMessage:v?.blocker||'Check GitHub to compare versions.',
    changes:v?.changes||[],job:queued?{action:queued.action,status:'queued',phase:'waiting',detail:'Waiting for local manager.',updatedAt:queued.requestedAt}:job,
-   timeline:(status?.timeline||[]).map(e=>({...e,when:timeText(e.at)})),canCheck:available&&!busy,canApply:available&&!busy&&v?.eligible&&!activeCount&&!maintenance,
+   activeReplay:replay.recent().find(j=>['queued','running','cancelling'].includes(j.status)),timeline:(status?.timeline||[]).map(e=>({...e,when:timeText(e.at)})),canCheck:available&&!busy,canApply:available&&!busy&&v?.eligible&&!activeCount&&!maintenance,
    activeCount,maintenance,syncState,syncRequested:timeText(sync?.requested_at),snapshotVerified:verified,verifiedTime:timeText(sync?.verified_at),snapshot,workerDetail:base.worker?.detail,refreshError:false};
  }
  app.get('/system',auth,async(req,res)=>res.render('system',await systemView(req)));
