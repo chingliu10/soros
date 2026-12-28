@@ -12,7 +12,7 @@ function write(name,value){
  finally{try{fs.unlinkSync(tmp);}catch(e){if(e.code!=='ENOENT')throw e;}}
 }
 function request(action,target=null){
- if(!['check','apply'].includes(action))throw new Error('Unsupported action');
+ if(!['check','apply','restart-dashboard','start-worker'].includes(action))throw new Error('Unsupported action');
  fs.mkdirSync(dir(),{recursive:true});
  const info={id:randomUUID(),action,target,requestedAt:new Date().toISOString()};
  const fd=fs.openSync(file('request'),'wx',0o600);
