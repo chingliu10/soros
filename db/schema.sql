@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS workers (
   balance NUMERIC, equity NUMERIC, status TEXT NOT NULL DEFAULT 'idle',
   detail TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS supported_strategies JSONB;
 -- Independent account telemetry, not strategy-owned position records.
 CREATE TABLE IF NOT EXISTS worker_account_snapshots (
   worker_id TEXT PRIMARY KEY REFERENCES workers(id),
