@@ -1,0 +1,15 @@
+# SOROS easy mode (Windows)
+
+## One-time upgrade
+
+Follow the coordinated deployment instructions in [Managed Worker Manager](managed-workers.md). Drain all strategy runs and confirm there are no open positions requiring supervision or pending assignments. Stop the old Dashboard Manager and, if upgrading the engine for the first time, also stop existing worker supervisors only after their runs are actually stopped. Leave MT5 running. Pull main with `git pull --ff-only origin main` in the existing checkout. Run `scripts\install-manager.cmd` (double-click in Explorer) to migrate/reinstall/start the existing Manager and create two current-user desktop shortcuts. Do not register duplicate workers. Restart existing configured worker supervisors once if the engine changed. If the Manager is already installed and this code is already deployed, double-click `scripts\install-control-center.cmd` to create just the shortcuts. No new credentials or dependencies are required.
+
+## Daily operation
+
+- Double-click **Start SOROS**. It starts the existing SOROS Dashboard Manager task if needed, waits for a local health response, then opens the stored dashboard URL. The first time, open **SOROS Control Center** and enter your usual HTTPS address if you use a reverse proxy. The local default uses the configured Node port. The address is saved locally without credentials.
+- The desktop Control Center works without the web dashboard and shows actual Windows scheduled-task states (not proof of broker connectivity). It can also open the local manager log folder. Closing this window does not stop the scheduled tasks.
+- In **System Manager**, use **Start registered worker** to start the existing default `SOROS Trading Worker` task. The manager checks its launcher belongs to this checkout. It reports whether Task Scheduler shows Running; verify the authenticated MT5 heartbeat separately. Custom task names/manual supervisors are not altered. Workers registered for Windows logon still start under their existing Windows schedule. **Restart dashboard** only restarts the supervised Node dashboard and then verifies database and local health. It may require signing in again.
+- These buttons require all runs to be stopped, no pending assignments, and no replay/maintenance. The manager checks these again under the database maintenance lock. They never start a strategy, change its mode, stop a worker or switch on MT5 Algo Trading. The desktop emergency launcher can start the dashboard alone even while it is offline.
+- Use **Worker Manager** for additional strategy launches, monitoring, draining and stopping. Use the existing **Sync / check GitHub**, eligible dashboard-only Apply, and **Resync MT5** buttons for those separate tasks. A manager/engine/schema/dependency release still requires a coordinated update (not an automatic restart).
+- PostgreSQL and MT5 keep their current Windows startup configurations. This release does not reboot or terminate MT5, stop other tasks, or change broker execution authorizations.
+- The control page's current operation/activity reports the result; desktop Windows behavior must be verified on the actual VPS.
