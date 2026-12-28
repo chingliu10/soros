@@ -1,0 +1,41 @@
+<section id="system-status">
+  <div class="system-heading"><div><h2>System health</h2><p class="small">Automatically refreshed every 5 seconds. All timestamps are UTC.</p></div><span class="system-pill {{#if managerAvailable}}green{{else}}amber{{/if}}">{{managerStatus}}</span></div>
+  <div class="system-grid">
+    <article class="panel system-card"><p class="small">Dashboard</p><strong>{{dashboardStatus}}</strong><p class="small">Supervisor: {{managerStatus}}</p><p class="small">Last heartbeat: {{managerSeen}}</p></article>
+    <article class="panel system-card"><p class="small">PostgreSQL</p><strong class="green">{{databaseStatus}}</strong><p class="small">{{#if maintenance}}Maintenance active — starts blocked{{else}}Maintenance inactive{{/if}}</p><p class="small">{{activeCount}} active strategy runs</p></article>
+    <article class="panel system-card"><p class="small">MT5 · {{selectedWorkerId}}</p>{{#if worker}}<strong class="{{#if worker.online}}green{{else}}red{{/if}}">{{#if worker.online}}Online{{else}}Offline{{/if}}</strong><p class="small">{{worker.accountMode}} · {{worker.account_server}} · {{worker.symbol}}</p><p class="small">Heartbeat: {{worker.displaySeen}}</p><p class="small">Algo Trading: {{#if worker.algo_allowed}}Enabled{{else}}Disabled{{/if}}</p>{{else}}<strong class="amber">No heartbeat</strong><p class="small">Start the configured worker.</p>{{/if}}</article>
+    <article class="panel system-card"><p class="small">Selected strategy</p>{{#if active}}<strong>{{active.strategy_version_id}}</strong><p class="small">Actual: {{active.actual_state}} · Desired: {{active.desired_state}}</p><p class="small">Mode: {{active.mode}}</p>{{else}}<strong>Idle</strong><p class="small">No active run on this worker.</p>{{/if}}</article>
+  </div>
+  <div class="system-grid system-grid-two">
+    <article class="panel system-card"><h2>GitHub synchronization</h2>
+      <div class="system-field"><span>Installed</span><code>{{installed}}</code></div>
+      <div class="system-field"><span>GitHub main</span><code>{{latest}}</code></div>
+      <div class="system-field"><span>Last check</span><span>{{checkedAt}}</span></div>
+      <p class="system-note">{{versionMessage}}</p>
+      {{#if activeCount}}<p class="small amber">Apply is blocked until all active runs have stopped.</p>{{/if}}
+      {{#if managerError}}<p class="small red">Manager state could not be read.</p>{{/if}}
+      <div class="system-actions">
+        <form method="post" action="/system/update"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker" value="{{selectedWorkerId}}"><input type="hidden" name="action" value="check"><button class="button" {{#unless canCheck}}disabled{{/unless}}>Sync / check GitHub</button></form>
+        <form method="post" action="/system/update" data-confirm="Apply this eligible dashboard-only update? Active runs must be drained. You may need to sign in again."><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker" value="{{selectedWorkerId}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="target" value="{{latest}}"><button class="button secondary" {{#unless canApply}}disabled{{/unless}}>Apply update</button></form>
+      </div>
+      {{#if changes}}<details><summary>Changed files</summary><ul class="small">{{#each changes}}<li>{{this}}</li>{{/each}}</ul></details>{{/if}}
+      <p class="small">Sync checks GitHub without changing running code. Automatic apply is limited to dashboard-only releases.</p>
+    </article>
+    <article class="panel system-card"><h2>MT5 resync</h2>
+      <div class="system-field"><span>Verification</span><strong class="{{#if snapshotVerified}}green{{else}}amber{{/if}}">{{syncState}}</strong></div>
+      <div class="system-field"><span>Requested</span><span>{{syncRequested}}</span></div>
+      <div class="system-field"><span>Verified at</span><span>{{verifiedTime}}</span></div>
+      <div class="system-field"><span>Last valid snapshot</span><span>{{#if snapshot}}{{snapshot}}{{else}}Unavailable{{/if}}</span></div>
+      <div class="system-field"><span>Open positions</span><span>{{#if positionsReady}}{{positionCount}}{{else}}Unknown{{/if}}</span></div>
+      {{#if workerDetail}}<p class="system-note">{{workerDetail}}</p>{{/if}}
+      <form method="post" action="/system/resync"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker" value="{{selectedWorkerId}}"><button class="button">Resync MT5</button></form>
+      <p class="small">Waits for a new authenticated broker snapshot, up to 60 seconds. Does not reconnect the terminal, restart MT5 or place orders.</p>
+    </article>
+  </div>
+  <div class="panel system-card system-operation"><h2>Current operation</h2>
+    {{#if job}}<div class="system-field"><strong>{{job.action}} · {{job.phase}}</strong><span class="system-pill {{#if (eq job.status 'success')}}green{{else}}{{#if (eq job.status 'failed')}}red{{else}}amber{{/if}}{{/if}}">{{job.status}}</span></div><p>{{job.detail}}</p>{{else}}<p class="small">No synchronization operation yet.</p>{{/if}}
+  </div>
+  <div class="panel system-card"><h2>System activity</h2><p class="small">Latest 60 manager events; retained across dashboard restarts.</p>
+    {{#each timeline}}<div class="system-event"><span class="system-dot {{#if (eq level 'error')}}red{{else}}green{{/if}}"></span><div><strong>{{message}}</strong><p class="small">{{when}}</p></div></div>{{else}}<p class="small">No manager events received. Start the Windows Manager task.</p>{{/each}}
+  </div>
+</section>

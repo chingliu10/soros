@@ -78,3 +78,17 @@ INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
 VALUES ('moses_2024_v1','moses_2024','1','MOSES_2024_PARENT_STRUCTURE_V1',
 '{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["M15","M30"],"confirmation":["M1","M5"],"execution_enabled":false,"execution_modes":["signals"]}')
 ON CONFLICT DO NOTHING;
+
+-- A database-backed maintenance gate serializes starts against dashboard upgrades.
+CREATE TABLE IF NOT EXISTS system_maintenance (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  active BOOLEAN NOT NULL DEFAULT FALSE
+);
+INSERT INTO system_maintenance(id,active) VALUES(1,FALSE) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS system_resync (
+  worker_id TEXT PRIMARY KEY,
+  requested_at TIMESTAMPTZ NOT NULL,
+  baseline_at TIMESTAMPTZ,
+  verified_at TIMESTAMPTZ
+);

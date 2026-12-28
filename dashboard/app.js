@@ -3,6 +3,7 @@ const {engine}=require('express-handlebars');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {repository,err}=require('./store');
+const manager=require('../manager/state');
 function same(a,b){
  const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));
  return x.length===y.length&&crypto.timingSafeEqual(x,y);
@@ -49,7 +50,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   res.cookie(cookieName,id,{httpOnly:true,sameSite:'strict',secure:secureCookie,maxAge:12*3600000,path:'/'});res.redirect('/');
  });
  app.post('/logout',auth,csrf,(req,res)=>{sessions.delete(req.session.id);res.clearCookie(cookieName,{path:'/'});res.redirect('/login');});
- app.get('/healthz',(req,res)=>res.json({status:'ok'}));
+ app.get('/healthz',(req,res)=>res.json({status:'ok',pid:process.pid}));
  app.post('/api/worker/:id/heartbeat',async(req,res)=>{
   if(!enrolled.has(req.params.id)||!same(req.get('Authorization'),'Bearer '+enrolled.get(req.params.id)))throw err('Unauthorized',401);
   res.json(await repo.heartbeat(req.params.id,req.body));
@@ -84,6 +85,47 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  }
  for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/positions','positions'],['/trades','trades'],['/analytics','analytics'],['/logs','logs']])
   app.get(route,auth,async(req,res)=>res.render(page,viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,page)));
+ async function systemView(req){
+  const selected=selectedWorker(req.query.worker),base=viewData(await repo.dashboard(selected),req,'system');
+  const [syncRows,gateRows,activeRows]=await Promise.all([
+   pool.query('SELECT * FROM system_resync WHERE worker_id=$1',[selected]),
+   pool.query('SELECT active FROM system_maintenance WHERE id=1'),
+   pool.query("SELECT id, worker_id, actual_state FROM bot_runs WHERE actual_state<>'stopped'")
+  ]);
+  let status=null,queued=null,managerError=false;
+  try{status=manager.read('status');queued=manager.read('request');}catch{managerError=true;}
+  const available=manager.fresh(status),busy=!!queued||status?.job?.status==='running';
+  const job=status?.job;
+  const sync=syncRows.rows[0],snapshot=base.snapshotTime;
+  const verified=!!sync?.verified_at;
+  const syncState=!sync?'Not requested':verified?'Verified':Date.now()-new Date(sync.requested_at).getTime()>60000?'Timed out':'Waiting for fresh snapshot';
+  const v=status?.version,activeCount=activeRows.rowCount,maintenance=!!gateRows.rows[0]?.active;
+  return {...base,title:'System Manager',managerAvailable:available,managerError,managerStatus:available?'Online':'Offline / not installed',managerSeen:timeText(status?.heartbeat),
+   dashboardStatus:available?status.dashboard:'Online (not supervised)',databaseStatus:'Online',managerStarted:timeText(status?.startedAt),
+   installed:status?.revision||v?.installed||'Not checked',latest:v?.latest||'Not checked',checkedAt:timeText(v?.checkedAt),versionMessage:v?.blocker||'Check GitHub to compare versions.',
+   changes:v?.changes||[],job:queued?{action:queued.action,status:'queued',phase:'waiting',detail:'Waiting for local manager.',updatedAt:queued.requestedAt}:job,
+   timeline:(status?.timeline||[]).map(e=>({...e,when:timeText(e.at)})),canCheck:available&&!busy,canApply:available&&!busy&&v?.eligible&&!activeCount&&!maintenance,
+   activeCount,maintenance,syncState,syncRequested:timeText(sync?.requested_at),snapshotVerified:verified,verifiedTime:timeText(sync?.verified_at),snapshot,workerDetail:base.worker?.detail,refreshError:false};
+ }
+ app.get('/system',auth,async(req,res)=>res.render('system',await systemView(req)));
+ app.post('/system/update',auth,csrf,async(req,res)=>{
+  const action=req.body.action;if(!['check','apply'].includes(action))throw err('Unknown operation',400);
+  const status=manager.read('status');
+  if(!manager.fresh(status))throw err('Local Manager is offline. Start the Windows Manager task.',409);
+  if(status.job?.status==='running'||manager.read('request'))throw err('An operation is already in progress.',409);
+  if(action==='apply'){
+   if(!status.version?.eligible||req.body.target!==status.version.latest)throw err('Check GitHub first and review the current eligible revision.',409);
+   if((await pool.query("SELECT id FROM bot_runs WHERE actual_state<>'stopped'")).rowCount)throw err('Stop and drain all active runs first.',409);
+  }
+  try{manager.request(action,action==='apply'?status.version.latest:null);}catch(e){if(e.code==='EEXIST')throw err('An operation is already queued.',409);throw e;}
+  res.redirect('/system?worker='+encodeURIComponent(selectedWorker(req.body.worker)));
+ });
+ app.post('/system/resync',auth,csrf,async(req,res)=>{
+  const selected=selectedWorker(req.body.worker);
+  const snap=(await pool.query('SELECT observed_at FROM worker_account_snapshots WHERE worker_id=$1',[selected])).rows[0];
+  await pool.query('INSERT INTO system_resync(worker_id,requested_at,baseline_at) VALUES($1,$2,$3) ON CONFLICT(worker_id) DO UPDATE SET requested_at=EXCLUDED.requested_at,baseline_at=EXCLUDED.baseline_at,verified_at=NULL',[selected,new Date().toISOString(),snap?.observed_at||null]);
+  res.redirect('/system?worker='+encodeURIComponent(selected));
+ });
  app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,'overview')));
  app.post('/runs',auth,csrf,async(req,res)=>{if(!enrolled.has(req.body.worker_id))throw err('Unknown or unenrolled worker',400);await repo.createRun(req.body,adminUser);res.redirect('/?worker='+encodeURIComponent(req.body.worker_id));});
  app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));});
