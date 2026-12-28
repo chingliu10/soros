@@ -10,7 +10,7 @@ function same(a,b){
 const random=()=>crypto.randomBytes(32).toString('hex');
 const timeText=x=>x?new Date(x).toISOString().replace('T',' ').slice(0,19)+' UTC':'—';
 const money=x=>x==null?'—':Number(x).toFixed(2);
-const fmtEvent=e=>{const p=e.payload||{};return p.reason||p.outcome||p.action||p.side||p.message||((p.ticket!=null)?'Ticket '+p.ticket:'');};
+const fmtEvent=e=>{const p=e.payload||{};if(e.event_type==='MOSES_OPPORTUNITY')return [p.stage,p.side,p.parent_tf,p.structure_tf,p.classification,p.signal_price].filter(v=>v!==undefined).join(' · ');return p.reason||p.outcome||p.action||p.side||p.message||((p.ticket!=null)?'Ticket '+p.ticket:'');};
 function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorkers={},secureCookie=false}){
  if(!adminUser||!adminPassword||!workerId||!workerToken)throw new Error('Admin and worker credentials must be configured.');
  const enrolled=new Map([[workerId,workerToken]]);
@@ -65,6 +65,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const active=running.find(r=>r.worker_id===chosen)||null;
   const workerChoices=[...enrolled.keys()].map(id=>{const w=workers.find(x=>x.id===id),r=running.find(x=>x.worker_id===id);return {id,selected:id===chosen,online:!!w?.online,account:w?.accountMode,server:w?.account_server,symbol:w?.symbol,run:r?.strategy_version_id,state:r?.actual_state||'idle'};});
   const events=d.events.map(e=>({...e,summary:fmtEvent(e),when:timeText(e.occurred_at),runShort:e.run_id.slice(0,8)}));
+  const mosesEvents=d.mosesEvents.map(e=>({...e,when:timeText(e.payload.decision_utc||e.occurred_at),stage:e.payload.stage,side:e.payload.side,parent:e.payload.parent_tf,structure:e.payload.structure_tf,classification:e.payload.classification,price:e.payload.signal_price,sweep:e.payload.has_sweep?"Yes":"No",session:e.payload.session}));
   const decisions=d.decisions.map(e=>({...e,when:timeText(e.occurred_at),outcome:e.payload.outcome,stage:e.payload.stage,reason:e.payload.reason,bar:e.payload.bar_close_utc}));
   const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
   const lowkeyMode=!!worker&&worker.account_mode===0;
@@ -78,7 +79,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const performance=d.performance.map(p=>({...p,winRate:Number(p.trades)>0?(100*Number(p.wins)/Number(p.trades)).toFixed(1)+'%':'—'}));
   return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies',positions:'Live positions',analytics:'Analytics'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
     demoMode,lowkeyMode,workerChoices,selectedWorkerId:chosen,currentPath:req.path,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
-    events,decisions,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
+    events,decisions,mosesEvents,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
     performance,live,positionsReady,livePositions,positionsTruncated:positionsReady&&snap.position_count>livePositions.length,positionCount:positionsReady?snap.position_count:null,floatingProfit:live?snap.floating_profit:null,snapshotTime:live?timeText(snap.observed_at):null,samples,sampleCount:samples.length,sampleStart:samples.length?timeText(samples[0].time):null,sampleEnd:samples.length?timeText(samples[samples.length-1].time):null,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
  }
  for(const [route,page] of [['/','overview'],['/strategies','strategies'],['/positions','positions'],['/trades','trades'],['/analytics','analytics'],['/logs','logs']])
