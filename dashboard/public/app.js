@@ -5,16 +5,28 @@ function wire(){
   if(!mode)return;
   const lowkey=strategy&&strategy.value==='lowkey_v1';
   const moses=strategy&&strategy.value==='moses_2024_v1';
+  const probe=strategy&&strategy.value==='execution_probe_v1';
+  if(probe&&mode.value==='real')mode.value='signals';
   if(lowkey||moses)mode.value='signals';
   for(const opt of mode.options){
    if(opt.dataset.originalDisabled===undefined)opt.dataset.originalDisabled=String(opt.disabled);
-   opt.disabled=opt.dataset.originalDisabled==='true'||((lowkey||moses)&&opt.value!=='signals');
+   opt.disabled=opt.dataset.originalDisabled==='true'||((lowkey||moses)&&opt.value!=='signals')||(probe&&opt.value==='real');
   }
   const trade=mode.value!=='signals';
   const risk=document.querySelector('#risk-fields'),real=document.querySelector('#real-fields');
   risk.classList.toggle('hidden',!trade);real.classList.toggle('hidden',mode.value!=='real');
   for(const el of risk.querySelectorAll('input')){el.required=trade;el.disabled=!trade;}
   for(const el of real.querySelectorAll('input')){el.required=mode.value==='real';el.disabled=mode.value!=='real';}
+  const note=document.querySelector('#mode-note');
+  const noDemo=[...mode.options].find(o=>o.value==='demo')?.disabled;
+  if(note){note.classList.toggle('hidden',!lowkey&&!moses&&!probe);note.textContent=probe?'Synthetic demo-only test: three attempts, one per minute; 0.01 lots max; 5 account-currency units maximum estimated risk.'+(noDemo?' Demo execution is unavailable: use a registered demo worker with Algo Trading enabled.':''):'Execution is not integrated for this strategy yet; track signals only.';}
+  if(probe&&trade){
+   for(const [name,value,max] of [['risk_money','3','5'],['max_lots','0.01','0.01'],['max_spread','0.5','100'],['max_slippage','0.2','100']]){
+    const field=risk.querySelector('[name="'+name+'"]');if(!field.value){field.value=value;field.dataset.probeDefault=value;}field.max=max;
+   }
+  }else{
+   for(const field of risk.querySelectorAll('input')){field.removeAttribute('max');if(!probe&&field.dataset.probeDefault){if(field.value===field.dataset.probeDefault)field.value='';delete field.dataset.probeDefault;}}
+  }
  }
  if(mode&&!mode.dataset.wired){mode.dataset.wired='1';mode.addEventListener('change',changeMode);if(strategy)strategy.addEventListener('change',changeMode);changeMode();}
  if(form&&!form.dataset.wired){
@@ -36,7 +48,7 @@ async function poll(){
   const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['managed-workers','inspector-state','system-status','worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['strategy-status','managed-workers','inspector-state','system-status','worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
