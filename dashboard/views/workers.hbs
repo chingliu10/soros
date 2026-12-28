@@ -5,7 +5,7 @@
   <p class="small">{{#if capable}}Managed-worker supervisor available.{{else}}Managed-worker capability not received. Restart the updated machine supervisor once.{{/if}}</p>
   {{#if ready}}<form method="post" action="/workers/launch" class="form-grid" data-confirm="Launch a demo signals-only strategy on this machine? No broker orders will be placed.">
    <input type="hidden" name="csrf" value="{{../csrf}}"><input type="hidden" name="parent" value="{{id}}"><input type="hidden" name="selected_worker" value="{{../selectedWorkerId}}">
-   <label>Strategy<select name="strategy"><option value="moses_2024_v1">Moses 2024 V1</option><option value="lowkey_v1">Lowkey V1</option><option value="sniper_v1">Sniper V1</option></select></label>
+   <label>Strategy<select name="strategy"><option value="moses_2024_v1">Moses 2024 V1</option><option value="lowkey_v1">Lowkey V1</option><option value="sniper_v1">Sniper V1</option><option value="execution_probe_v1">Execution Test (tracking only)</option></select></label>
    <button class="button primary">Launch strategy</button>
   </form>{{else}}<p class="notice">A connected demo machine with the updated supervisor is required.</p>{{/if}}
   </article>{{/each}}

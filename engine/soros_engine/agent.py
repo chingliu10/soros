@@ -130,8 +130,10 @@ class Agent:
         if self.managed_expected is not None and (run.get('mode')!='signals' or not same_demo(self.account,self.managed_expected,self.symbol)):
             raise RuntimeError('Managed worker is restricted to its enrolled demo signals')
         strategy=load_strategy(run['strategy_version_id'])
+        if getattr(strategy,'DEMO_ONLY',False) and (run['mode'] not in ('signals','demo') or self.account.get('mode')!=0):
+            raise ValueError('Execution Test is restricted to demo accounts')
         if getattr(strategy,'SIGNALS_ONLY',False) and (run['mode']!='signals' or self.account.get('mode')!=0):
-            raise ValueError('Lowkey supports read-only demo-account signal monitoring only')
+            raise ValueError('This strategy supports read-only demo-account signal monitoring only')
         if run['symbol']!=self.symbol or run['mode'] not in ('signals','demo','real'):raise ValueError('Unsupported worker symbol or mode')
         if not self.account_matches(run):raise RuntimeError('Worker account identity or execution mode mismatch')
         c,t,out=self.paths(run);self.lease('PAUSE')
@@ -171,6 +173,7 @@ class Agent:
                 self.state['last_engine']=p
                 if p.get('halt'):self.detail=p['halt']
             if kind=='DRAINED':self.state['drained']=True
+            if kind=='PROBE_COMPLETE':self.detail='Synthetic test completed; drain & stop before starting another test.'
             if kind=='CONTROL_STATE':
                 self.report_state={'RUN':'running','PAUSE':'paused','DRAIN':'draining'}.get(p.get('action'),'error')
             if kind=='START':

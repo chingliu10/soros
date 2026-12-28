@@ -8,7 +8,7 @@
       <div><dt>Maximum hold</dt><dd>8 hours</dd></div><div><dt>Daily cutoff</dt><dd>20:45 UTC</dd></div>
     </dl>
     <p class="notice">The existing worker supports this version. Actual broker execution still requires staged verification.</p>
-    <a href="/?worker={{selectedWorkerId}}#bot-control" class="button secondary">Open bot controls</a>
+    <a href="/?worker={{selectedWorkerId}}&amp;strategy=sniper_v1#bot-control" class="button secondary">Open bot controls</a>
   </article>
   <article class="panel strategy-profile">
     <div class="panel-head"><div><h2>Lowkey Pyramid V1</h2><p>Frozen Model B · C2_FRESH</p></div><span class="badge amber">Signals only</span></div>
@@ -19,12 +19,18 @@
     </dl>
     <div class="strategy-checklist"><div><span>Historical backtest</span><span class="badge green">Research complete</span></div><div><span>Managed signal monitor</span><span class="badge amber">Forward test pending</span></div><div><span>Demo execution worker</span><span class="badge muted">Not integrated</span></div></div>
     <p class="notice">Lowkey can run from the dashboard in read-only signals mode on an assigned demo account. It cannot submit orders. Historical results do not establish live profitability.</p>
-  <a href="/?worker={{selectedWorkerId}}#bot-control" class="button secondary">Open signal controls</a>
+  <a href="/?worker={{selectedWorkerId}}&amp;strategy=lowkey_v1#bot-control" class="button secondary">Open signal controls</a>
   </article>
   <article class="panel strategy-profile">
     <div class="panel-head"><div><h2>Moses 2024 V1</h2><p>Parent-zone structure and liquidity</p></div><span class="badge amber">Signals only</span></div>
     <dl class="profile-details details"><div><dt>Instrument</dt><dd>Gold (XAUUSD)</dd></div><div><dt>Context</dt><dd>M15 / M30 confirmed swing zones</dd></div><div><dt>Trigger</dt><dd>M1 / M5 structure, retest and liquidity breach</dd></div><div><dt>Execution</dt><dd>No broker orders</dd></div></dl>
     <p class="notice">An original, frozen research interpretation. Candidate, retest-watch and confirmed opportunity telemetry; neither exact historical replication nor profitability is established.</p>
-    <a href="/?worker={{selectedWorkerId}}#bot-control" class="button secondary">Open signal controls</a>
+    <a href="/?worker={{selectedWorkerId}}&amp;strategy=moses_2024_v1#bot-control" class="button secondary">Open signal controls</a>
+  </article>
+  <article class="panel strategy-profile">
+    <div class="panel-head"><div><h2>Execution Test</h2><p>Random synthetic BUY/SELL, not a trading edge</p></div><span class="badge amber">Demo only</span></div>
+    <dl class="profile-details details"><div><dt>Interval</dt><dd>60 seconds</dd></div><div><dt>Attempts</dt><dd>3 per run</dd></div><div><dt>Order size cap</dt><dd>0.01 lots</dd></div><div><dt>Timed exit</dt><dd>30 seconds, subject to broker availability</dd></div></dl>
+    <p class="notice">Use tracking to observe synthetic signals or demo execution to validate order submission, fill, protection and close. Broker rejection is reported, not bypassed.</p>
+    <a href="/?worker={{selectedWorkerId}}&amp;strategy=execution_probe_v1#bot-control" class="button secondary">Open test controls</a>
   </article>
 </section>
