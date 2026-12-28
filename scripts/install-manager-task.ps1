@@ -11,6 +11,7 @@ if (-not (Test-Path "manager/manager.js")) { throw "Update the checkout to the r
 $taskName = "SOROS Dashboard Manager"
 $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if ($existing -and $existing.State -eq "Running") {
+    & (Join-Path $PSScriptRoot "install-control-center.ps1")
     Write-Host "Manager is already running. Open SOROS and choose System Manager."
     exit 0
 }
@@ -29,6 +30,7 @@ $launch = Join-Path $PSScriptRoot "launch-manager.ps1"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$launch+'"') -WorkingDirectory $root
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $taskName
+& (Join-Path $PSScriptRoot "install-control-center.ps1")
 Write-Host "SOROS Manager task registered and start requested."
 Write-Host "Open your usual SOROS URL and select System Manager. Check that Dashboard and Manager are online."
 Write-Host "Existing worker and MT5 tasks were not modified."
