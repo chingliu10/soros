@@ -364,3 +364,33 @@ test('service controls queue only fixed authenticated operations and block activ
   fs.rmSync(temp,{recursive:true,force:true});await pool.end();
  }
 });
+
+test('strategy-centric catalogue shows four installed strategies without workers and diagnostic remains demo-only',async()=>{
+ const {app,pool}=setup();
+ try{
+  const {a,csrf}=await login(app);
+  const page=await a.get('/').expect(200);
+  const region=page.text.split('id="strategy-status"')[1].split('</section>')[0];
+  for(const name of ['Sniper V1','Lowkey Pyramid V1','Moses 2024 V1','Execution Test'])assert.match(region,new RegExp(name));
+  assert.equal((region.match(/Not assigned/g)||[]).length,4);
+  await heartbeat(app,online).expect(200);
+  const configure=await a.get('/?worker=mt5-01&strategy=execution_probe_v1').expect(200);
+  assert.match(configure.text,/value="execution_probe_v1"\s+selected/);
+  assert.match(configure.text,/Track signals — no orders/);
+  const body={csrf,worker_id:'mt5-01',strategy_version_id:'execution_probe_v1',symbol:'XAUUSDm',mode:'demo',risk_money:3,max_lots:.01,max_spread:.5,max_slippage:.2};
+  await a.post('/runs').type('form').send({...body,max_lots:.02}).expect(409);
+  await a.post('/runs').type('form').send({...body,risk_money:6}).expect(409);
+  await heartbeat(app,{...online,account:{...account,mode:2},real_armed:true}).expect(200);
+  await a.post('/runs').type('form').send({...body,mode:'real',confirm_real:'LIVE 1234 Test-Demo'}).expect(409);
+  await a.post('/runs').type('form').send({...body,mode:'signals'}).expect(409);
+  await heartbeat(app,online).expect(200);
+  await a.post('/runs').type('form').send(body).expect(302);
+  const run=(await heartbeat(app,online).expect(200)).body.run;
+  assert.equal(run.strategy_version_id,'execution_probe_v1');assert.equal(run.mode,'demo');
+  const event={id:'f'.repeat(64),run_id:run.id,payload:{utc:new Date().toISOString(),event:'PROBE_SIGNAL',side:'BUY',synthetic:true}};
+  await heartbeat(app,{...online,run:{id:run.id,state:'running'},events:[event]}).expect(200);
+  assert.match((await a.get('/logs').expect(200)).text,/PROBE_SIGNAL/);
+  const html=(await a.get('/').expect(200)).text;
+  assert.match(html,/Demo execution/);assert.match(html,/Execution Test/);
+ }finally{await pool.end();}
+});
