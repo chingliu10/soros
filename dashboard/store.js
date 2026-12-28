@@ -52,6 +52,29 @@ function monitoring(a){
 function repository(pool){
  async function gate(c){const row=(await c.query('SELECT active FROM system_maintenance WHERE id=1 FOR UPDATE')).rows[0];if(!row||row.active)throw err('System maintenance is active. New runs and resumes are blocked.',409);}
  async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+ async function validateSlot(c,id,w,mode,auto=false){
+  const slot=(await c.query('SELECT * FROM managed_signal_slots WHERE id=$1',[id])).rows[0];
+  if(!slot)return;
+  if(mode!=='signals'||!w||Number(w.account_mode)!==0)throw err('Managed slots support demo-account signals only.',409);
+  if(w.account_login!==slot.account_login||w.account_server!==slot.account_server||w.account_currency!==slot.account_currency||w.symbol!==slot.symbol)throw err('Managed slot account identity does not match enrollment.',409);
+  const parent=(await c.query('SELECT * FROM workers WHERE id=$1',[slot.parent_id])).rows[0];
+  validateAccount(parent);
+  if(Number(parent.account_mode)!==0||parent.account_login!==slot.account_login||parent.account_server!==slot.account_server||parent.account_currency!==slot.account_currency||parent.symbol!==slot.symbol)throw err('Parent demo account has changed.',409);
+  if(slot.pending_strategy&&!auto)throw err('A managed assignment is already pending. Cancel or wait for it.',409);
+ }
+ async function createRunTx(c,body,actor,auto=false){
+   const w=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[body.worker_id])).rows[0];const r=normalizeRun(body,w);
+   await validateSlot(c,body.worker_id,w,r.mode,auto);
+   if((await c.query("SELECT id FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped'",[w.id])).rowCount)throw err('Drain the existing run before creating another.',409);
+   const sameAccount=r.mode==='signals'?
+    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND strategy_version_id=$4 AND mode='signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol,r.strategy_version_id]):
+    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND mode<>'signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol]);
+   if(sameAccount.rowCount)throw err('A conflicting run already exists on this broker account and symbol.',409);
+   const id=randomUUID();
+   try{await c.query(`INSERT INTO bot_runs(id,worker_id,strategy_version_id,symbol,mode,account_login,account_server,account_currency,risk_money,max_lots,max_spread,max_slippage,desired_state,actual_state)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running','requested')`,[id,w.id,r.strategy_version_id,r.symbol,r.mode,r.account_login,r.account_server,r.account_currency,r.risk_money,r.max_lots,r.max_spread,r.max_slippage]);}catch(e){if(e.code==='23505')throw err('A conflicting active run already exists.',409);throw e;}
+   await c.query('INSERT INTO audit_log(actor,action,run_id,detail) VALUES($1,$2,$3,$4)',[actor,'CREATE_RUN',id,JSON.stringify(r)]);return id;
+ }
  return {
  async dashboard(workerId){
   const [workers,runs,events,trades,perf,decisions,snapshots,samples,mosesEvents]=await Promise.all([
@@ -67,6 +90,72 @@ function repository(pool){
   ]);
   return {workers:workers.rows,runs:runs.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows,mosesEvents:mosesEvents.rows,snapshot:snapshots.rows[0]||null,samples:samples.rows.reverse()};
  },
+ async managedSlots(){return (await pool.query('SELECT * FROM managed_signal_slots ORDER BY parent_id,slot_number')).rows;},
+ async capableHosts(){return (await pool.query('SELECT * FROM worker_slot_hosts')).rows;},
+ async activeRuns(){return (await pool.query("SELECT * FROM bot_runs WHERE actual_state<>'stopped'")).rows;},
+ async allocateSlot(parentId,strategy,actor,reserved){
+  return tx(async c=>{
+   await gate(c);
+   if(!['sniper_v1','lowkey_v1','moses_2024_v1'].includes(strategy))throw err('Unknown strategy.',400);
+   if(!/^[a-zA-Z0-9_-]{1,40}$/.test(parentId))throw err('Host ID is not eligible for managed slots.',409);
+   const parent=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[parentId])).rows[0];
+   validateAccount(parent);
+   if(Number(parent.account_mode)!==0||!SYMBOLS.has(parent.symbol)||!parent.account_currency)throw err('Managed signal slots need a connected demo host.',409);
+   const cap=(await c.query('SELECT * FROM worker_slot_hosts WHERE worker_id=$1',[parentId])).rows[0];
+   if(!cap||Date.now()-new Date(cap.observed_at)>30000)throw err('Restart the updated host supervisor first. No current managed-slot capability.',409);
+   if((await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND mode='signals' AND strategy_version_id=$4 AND actual_state<>'stopped'",[parent.account_login,parent.account_server,parent.symbol,strategy])).rowCount)throw err('That strategy already has an active signal run on this account and symbol.',409);
+   await c.query("UPDATE managed_signal_slots SET pending_strategy=NULL,assignment_state='blocked',detail='Assignment expired; launch again' WHERE pending_strategy IS NOT NULL AND requested_at<$1",[new Date(Date.now()-5*60000).toISOString()]);
+   const all=(await c.query('SELECT * FROM managed_signal_slots ORDER BY slot_number')).rows;
+   if(all.some(x=>x.pending_strategy===strategy&&x.account_login===parent.account_login&&x.account_server===parent.account_server&&x.symbol===parent.symbol))throw err('That strategy already has a pending assignment.',409);
+   const children=all.filter(x=>x.parent_id===parentId);
+   const running=(await c.query("SELECT worker_id FROM bot_runs WHERE actual_state<>'stopped'")).rows;
+   const active=new Set(running.map(x=>x.worker_id));
+   const reusable=children.find(x=>!x.pending_strategy&&!active.has(x.id)&&x.account_login===parent.account_login&&x.account_server===parent.account_server&&x.account_currency===parent.account_currency&&x.symbol===parent.symbol);
+   let id;
+   if(reusable){
+    id=reusable.id;
+    await c.query("UPDATE managed_signal_slots SET pending_strategy=$2,requested_at=NOW(),assignment_state='waiting',detail='Waiting for authenticated slot heartbeat' WHERE id=$1",[id,strategy]);
+   }else{
+    if(all.length>=7)throw err('Managed capacity limit reached. Reuse an idle slot.',409);
+    const n=[2,3,4].find(n=>!children.some(x=>x.slot_number===n)&&!reserved.includes(parentId+'__slot'+n));
+    if(!n)throw err('Host capacity reached (three additional signal slots). Drain and reuse one.',409);
+    id=parentId+'__slot'+n;
+    await c.query("INSERT INTO managed_signal_slots(id,parent_id,slot_number,account_login,account_server,account_currency,symbol,pending_strategy,assignment_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'waiting','Waiting for host to provision signal worker')",[id,parentId,n,parent.account_login,parent.account_server,parent.account_currency,parent.symbol,strategy]);
+   }
+   await c.query('INSERT INTO audit_log(actor,action,detail) VALUES($1,$2,$3)',[actor,'MANAGED_SLOT_REQUEST',JSON.stringify({id,parentId,strategy})]);return id;
+  });
+ },
+ async cancelSlot(id,actor){
+  return tx(async c=>{
+   const s=(await c.query('SELECT * FROM managed_signal_slots WHERE id=$1 FOR UPDATE',[id])).rows[0];
+   if(!s||!s.pending_strategy)throw err('No pending assignment to cancel. Drain an active run instead.',409);
+   await c.query("UPDATE managed_signal_slots SET pending_strategy=NULL,assignment_state='cancelled',detail='Assignment cancelled by admin' WHERE id=$1",[id]);
+   await c.query('INSERT INTO audit_log(actor,action,detail) VALUES($1,$2,$3)',[actor,'MANAGED_SLOT_CANCEL',JSON.stringify({id})]);
+  });
+ },
+ async activateSlot(id){
+  // Heartbeat transaction has completed. Serialize new runs with replay and updates.
+  return tx(async c=>{
+   const maintenance=(await c.query('SELECT active FROM system_maintenance WHERE id=1 FOR UPDATE')).rows[0];
+   const s=(await c.query('SELECT * FROM managed_signal_slots WHERE id=$1 FOR UPDATE',[id])).rows[0];
+   if(!s||!s.pending_strategy)return null;
+   const fail=async(detail)=>{
+    await c.query("UPDATE managed_signal_slots SET pending_strategy=NULL,assignment_state='blocked',detail=$2 WHERE id=$1",[id,detail]);return null;
+   };
+   if(!maintenance||maintenance.active)return fail('Maintenance started. Launch the assignment again after it ends.');
+   if(Date.now()-new Date(s.requested_at)>5*60000)return fail('Assignment expired after five minutes. Launch again.');
+   const w=(await c.query('SELECT * FROM workers WHERE id=$1',[id])).rows[0];
+   if(!w||!w.online)return null; // Wait for a valid broker connection.
+   try{
+    const rid=await createRunTx(c,{worker_id:id,strategy_version_id:s.pending_strategy,symbol:s.symbol,mode:'signals'},'managed-slot',true);
+    await c.query("UPDATE managed_signal_slots SET pending_strategy=NULL,assignment_state='assigned',detail='Signal run created; waiting for strategy process' WHERE id=$1",[id]);
+    return rid;
+   }catch(e){
+    if(e.status===400||e.status===409)return fail(e.message);
+    throw e;
+   }
+  });
+ },
  async inspect(workerId,runId){
   const runs=(await pool.query('SELECT * FROM bot_runs WHERE worker_id=$1 ORDER BY created_at DESC LIMIT 100',[workerId])).rows;
   const run=runId?runs.find(r=>r.id===runId):runs.find(r=>r.actual_state!=='stopped')||runs[0];
@@ -81,19 +170,7 @@ function repository(pool){
   return {runs,run,events:events.rows,totals:totals.rows,latestDecision:latestDecision.rows[0]||null,latestOpportunity:latestOpportunity.rows[0]||null};
  },
  async createRun(body,actor){
-  return tx(async c=>{
-   await gate(c);
-   const w=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[body.worker_id])).rows[0];const r=normalizeRun(body,w);
-   if((await c.query("SELECT id FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped'",[w.id])).rowCount)throw err('Drain the existing run before creating another.',409);
-   const sameAccount=r.mode==='signals'?
-    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND strategy_version_id=$4 AND mode='signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol,r.strategy_version_id]):
-    await c.query("SELECT id FROM bot_runs WHERE account_login=$1 AND account_server=$2 AND symbol=$3 AND mode<>'signals' AND actual_state<>'stopped'",[r.account_login,r.account_server,r.symbol]);
-   if(sameAccount.rowCount)throw err('A conflicting run already exists on this broker account and symbol.',409);
-   const id=randomUUID();
-   try{await c.query(`INSERT INTO bot_runs(id,worker_id,strategy_version_id,symbol,mode,account_login,account_server,account_currency,risk_money,max_lots,max_spread,max_slippage,desired_state,actual_state)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running','requested')`,[id,w.id,r.strategy_version_id,r.symbol,r.mode,r.account_login,r.account_server,r.account_currency,r.risk_money,r.max_lots,r.max_spread,r.max_slippage]);}catch(e){if(e.code==='23505')throw err('A conflicting active run already exists.',409);throw e;}
-   await c.query('INSERT INTO audit_log(actor,action,run_id,detail) VALUES($1,$2,$3,$4)',[actor,'CREATE_RUN',id,JSON.stringify(r)]);return id;
-  });
+  return tx(async c=>{await gate(c);return createRunTx(c,body,actor);});
  },
  async command(id,desired,actor,confirm){
   if(!DESIRED.has(desired))throw err('Unknown command');
@@ -106,6 +183,7 @@ function repository(pool){
    if(desired==='running'){
     const w=(await c.query('SELECT * FROM workers WHERE id=$1',[r.worker_id])).rows[0];validateAccount(w);
     if(w.account_login!==r.account_login||w.account_server!==r.account_server)throw err('Worker account changed',409);
+    await validateSlot(c,r.worker_id,w,r.mode);
     if(r.mode!=='signals'&&!w.algo_allowed)throw err('MT5 automatic trading is disabled',409);
     if(r.strategy_version_id==='lowkey_v1'&&(r.mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey can resume only on the assigned demo account.',409);
     if(r.mode==='demo'&&Number(w.account_mode)!==0)throw err('Worker is not on demo',409);
@@ -115,9 +193,15 @@ function repository(pool){
    await c.query('INSERT INTO audit_log(actor,action,run_id) VALUES($1,$2,$3)',[actor,'SET_'+desired.toUpperCase(),id]);
   });
  },
- async heartbeat(workerId,body){
+ async heartbeat(workerId,body,identity={}){
   return tx(async c=>{
-   const a=body.account||{},status=WORKER_STATES.has(body.status)?body.status:'error';
+   const a=body.account||{};
+   const slot=identity.slot;
+   if(slot){
+    const valid=Number(a.mode)===0&&String(a.login)===slot.account_login&&a.server===slot.account_server&&a.currency===slot.account_currency&&body.symbol===slot.symbol;
+    body={...body,algo_allowed:false,real_armed:false,online:valid&&body.online===true,detail:!valid?'Managed signal slot: expected demo account does not match':body.detail};
+   }
+   const status=WORKER_STATES.has(body.status)?body.status:'error';
    await c.query(`INSERT INTO workers(id,account_login,account_server,account_mode,account_currency,symbol,online,algo_allowed,real_armed,balance,equity,status,detail,last_seen)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW()) ON CONFLICT(id) DO UPDATE SET
     account_login=EXCLUDED.account_login,account_server=EXCLUDED.account_server,account_mode=EXCLUDED.account_mode,account_currency=EXCLUDED.account_currency,symbol=EXCLUDED.symbol,
@@ -125,6 +209,8 @@ function repository(pool){
     status=EXCLUDED.status,detail=EXCLUDED.detail,last_seen=NOW()`,
     [workerId,text(a.login,30)||null,text(a.server,120)||null,Number.isInteger(a.mode)&&[0,1,2].includes(a.mode)?a.mode:null,text(a.currency,8)||null,SYMBOLS.has(body.symbol)?body.symbol:null,
       body.online===true,body.algo_allowed===true,body.real_armed===true,safeNumber(a.balance),safeNumber(a.equity),status,text(body.detail,500)]);
+   if(identity.host&&body.managed_slots_v1===true)
+    await c.query('INSERT INTO worker_slot_hosts(worker_id,observed_at) VALUES($1,NOW()) ON CONFLICT(worker_id) DO UPDATE SET observed_at=EXCLUDED.observed_at',[workerId]);
    const monitor=body.online===true?monitoring(a):null;
    if(monitor){
     await c.query(`INSERT INTO worker_account_snapshots(worker_id,account_login,account_server,account_mode,currency,observed_at,floating_profit,position_count,positions)
@@ -162,6 +248,7 @@ function repository(pool){
     const inserted=await c.query('INSERT INTO events(event_id,run_id,worker_id,occurred_at,event_type,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_id) DO NOTHING RETURNING event_id',[e.id,e.run_id,workerId,at.toISOString(),t,JSON.stringify(p)]);
     accepted++;
     if(!inserted.rowCount)continue;
+    if(slot)continue; // managed read-only telemetry cannot populate broker trade records
     const tk=ticket(p.ticket);
     if(t==='FILL_CONFIRMED'&&tk){
      await c.query(`INSERT INTO trades(run_id,ticket,opened_at,side,entry,sl,tp,volume,initial_risk,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -174,7 +261,7 @@ function repository(pool){
     }
    }
    const desired=(await c.query("SELECT * FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped' ORDER BY created_at DESC LIMIT 1",[workerId])).rows[0]||null;
-   return {run:desired,accepted};
+   return {run:slot&&desired&&desired.mode!=='signals'?null:desired,accepted};
   });
  }
  };
