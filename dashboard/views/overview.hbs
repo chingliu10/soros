@@ -41,7 +41,7 @@
       {{#unless canStart}}<div class="notice">Connect MT5 and the worker before starting a run.</div>{{/unless}}
       <form method="post" action="/runs" id="start-form" class="form-grid" {{#if canStart}} {{else}}data-disabled="true"{{/if}}>
         <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker_id" value="{{worker.id}}">
-        <div class="two"><label>Strategy<select name="strategy_version_id" id="strategy-select"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Lowkey Pyramid V1 · Signals only</option></select></label>
+        <div class="two"><label>Strategy<select name="strategy_version_id" id="strategy-select"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Lowkey Pyramid V1 · Signals only</option><option value="moses_2024_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Moses 2024 V1 · Signals only</option></select></label>
         <label>Instrument<select name="symbol"><option value="XAUUSD">XAUUSD</option><option value="XAUUSDm" selected>XAUUSDm</option><option value="XAUUSDc">XAUUSDc</option></select></label></div>
         <label>Execution mode<select name="mode" id="mode"><option value="signals">Signals only — no orders</option><option value="demo" {{#unless demoMode}}disabled{{/unless}}>Demo execution</option>{{#if realMode}}<option value="real">Real execution</option>{{/if}}</select></label>
         <div id="risk-fields" class="two hidden">
@@ -60,9 +60,14 @@
     <div class="strategy-list">
       <article class="strategy-card strategy-summary"><div class="between"><h3>Sniper V1</h3><span class="badge green">Installed</span></div><p>Nested FVG retest · XAUUSD</p><div class="strategy-tags"><span>M15 / M5</span><span>Structural SL · 2R TP</span></div></article>
       <article class="strategy-card strategy-summary"><div class="between"><h3>Lowkey Pyramid V1</h3><span class="badge amber">Signals only</span></div><p>Fresh H1/H4 zones · M3 sweep and shift</p><div class="strategy-tags"><span>Model B</span><span>One add · Basket BE</span></div><p class="strategy-note">Dashboard signal monitoring on demo accounts. Execution is not yet integrated.</p></article>
+      <article class="strategy-card strategy-summary"><div class="between"><h3>Moses 2024 V1</h3><span class="badge amber">Signals only</span></div><p>M15/M30 zones · M1/M5 structure, liquidity and retest</p><div class="strategy-tags"><span>Candidate / retest / confirmed</span><span>No orders</span></div></article>
     </div>
   </section>
 </div>
+<section class="panel spaced" id="moses-opportunities">
+<div class="panel-head"><div><h2>Moses 2024 opportunities</h2><p>Latest 50 opportunities for this worker. Candidate and retest watch are not confirmed signals. No orders.</p></div></div>
+<div class="table-scroll"><table><thead><tr><th>Decision time</th><th>Stage</th><th>Side</th><th>Parent / structure</th><th>Classification</th><th>Close price</th><th>Prior sweep</th><th>Session</th><th>Evidence</th></tr></thead><tbody>
+{{#each mosesEvents}}<tr><td class="nowrap">{{when}}</td><td><span class="badge {{#if (eq stage 'CONFIRMED')}}green{{else}}amber{{/if}}">{{stage}}</span></td><td>{{side}}</td><td>{{parent}} / {{structure}}</td><td>{{classification}}</td><td>{{price}}</td><td>{{sweep}}</td><td>{{session}}</td><td><details><summary>Inspect</summary><pre>{{json payload}}</pre></details></td></tr>{{else}}<tr><td colspan="9" class="empty">No Moses opportunities received for this worker.</td></tr>{{/each}}</tbody></table></div></section>
 <section class="panel spaced" id="recent-activity">
 <div class="panel-head"><div><h2>Recent activity</h2><p>Events received from the trading engine</p></div><a class="button secondary compact" href="/logs?worker={{selectedWorkerId}}">View all logs</a></div>
 <div class="table-scroll"><table><thead><tr><th>Time (UTC)</th><th>Event</th><th>Details</th><th>Run</th></tr></thead><tbody>
