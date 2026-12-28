@@ -12,7 +12,13 @@
   <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Non-stopped runs</div></div>
   <a href="/trades?worker={{selectedWorkerId}}" class="metric metric-link"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records · View</div></a>
 </div>
-<section class="panel worker-list-panel" id="worker-list"><div class="panel-head"><div><h2>Enrolled workers</h2><p>One independent run per worker. Add signal capacity without a new token.</p></div><a class="button secondary" href="/workers?worker={{selectedWorkerId}}">Worker Manager</a></div>
+<section class="panel spaced" id="strategy-status">
+  <div class="panel-head"><div><h2>Trading strategies</h2><p>All installed strategies, independent of worker enrollment.</p></div><a class="button secondary" href="/workers?worker={{selectedWorkerId}}">Worker Manager</a></div>
+  <div class="table-scroll"><table><thead><tr><th>Strategy</th><th>Supported modes</th><th>Assignment</th><th>Status</th><th>Controls</th></tr></thead><tbody>
+  {{#each strategyRows}}<tr><td><strong>{{name}}</strong>{{#if diagnostic}} <span class="badge amber">Demo test</span>{{/if}}<p class="small">{{description}}</p></td><td>{{execution}}</td><td>{{#each assignments}}<p><a class="worker-link" href="/?worker={{worker}}#bot-control">{{worker}}</a> · {{modeLabel}}</p>{{else}}Not assigned{{/each}}</td><td>{{#each assignments}}<p><span class="badge {{statusClass state}}">{{state}}</span>{{#if detail}} <small>{{detail}}</small>{{/if}}</p>{{else}}<span class="badge muted">Not started</span>{{/each}}</td><td>{{#if assignments}}{{#each assignments}}<p><a class="button secondary compact" href="/?worker={{worker}}#bot-control">Open controls</a></p>{{/each}}{{else}}{{#if targetWorker}}<a class="button primary compact" href="/?worker={{targetWorker}}&amp;strategy={{id}}#bot-control">Configure bot</a>{{else}}<a class="button secondary compact" href="/workers?worker={{../selectedWorkerId}}">Find worker</a>{{/if}}{{/if}}</td></tr>{{/each}}
+  </tbody></table></div>
+</section>
+<section class="panel worker-list-panel" id="worker-list"><div class="panel-head"><div><h2>Worker connections</h2><p>Background connections, not the list of installed strategies.</p></div><a class="button secondary" href="/workers?worker={{selectedWorkerId}}">Worker Manager</a></div>
 <div class="table-scroll"><table><thead><tr><th>Worker</th><th>Connection</th><th>Account / broker</th><th>Instrument</th><th>Run</th><th>State</th></tr></thead><tbody>{{#each workerChoices}}<tr><td><a class="worker-link" href="/?worker={{id}}">{{id}}{{#if selected}} · Selected{{/if}}</a></td><td>{{#if online}}<span class="badge green">Online</span>{{else}}<span class="badge red">Offline</span>{{/if}}</td><td>{{account}} {{server}}</td><td>{{symbol}}</td><td>{{run}}</td><td><span class="badge {{statusClass state}}">{{state}}</span></td></tr>{{/each}}</tbody></table></div>
 </section>
 <div class="main-grid spaced">
@@ -41,9 +47,10 @@
       {{#unless canStart}}<div class="notice">Connect MT5 and the worker before starting a run.</div>{{/unless}}
       <form method="post" action="/runs" id="start-form" class="form-grid" {{#if canStart}} {{else}}data-disabled="true"{{/if}}>
         <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker_id" value="{{worker.id}}">
-        <div class="two"><label>Strategy<select name="strategy_version_id" id="strategy-select"><option value="sniper_v1">Sniper V1 · Nested FVG</option><option value="lowkey_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Lowkey Pyramid V1 · Signals only</option><option value="moses_2024_v1" {{#unless lowkeyMode}}disabled{{/unless}}>Moses 2024 V1 · Signals only</option></select></label>
+        <div class="two"><label>Strategy<select name="strategy_version_id" id="strategy-select">{{#each availableStrategies}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{optionLabel}}</option>{{/each}}</select></label>
         <label>Instrument<select name="symbol"><option value="XAUUSD">XAUUSD</option><option value="XAUUSDm" selected>XAUUSDm</option><option value="XAUUSDc">XAUUSDc</option></select></label></div>
-        <label>Execution mode<select name="mode" id="mode"><option value="signals">Signals only — no orders</option><option value="demo" {{#unless demoMode}}disabled{{/unless}}>Demo execution</option>{{#if realMode}}<option value="real">Real execution</option>{{/if}}</select></label>
+        <label>What should this bot do?<select name="mode" id="mode"><option value="signals">Track signals — no orders</option><option value="demo" {{#unless demoMode}}disabled{{/unless}}>Execute signals — demo orders</option>{{#if realMode}}<option value="real">Execute signals — real orders</option>{{/if}}</select></label>
+        <p class="notice hidden" id="mode-note"></p>
         <div id="risk-fields" class="two hidden">
           <label>Max estimated risk (account currency)<input type="number" min="0.0001" step="any" name="risk_money" placeholder="Enter limit"></label>
           <label>Maximum lots<input type="number" min="0.0001" step="any" name="max_lots" placeholder="Enter limit"></label>
@@ -55,13 +62,10 @@
       </form>
     {{/if}}
   </section>
-  <section class="panel" aria-labelledby="registry-heading">
-    <div class="panel-head"><div><h2 id="registry-heading">Strategies</h2><p>Available models and research status</p></div><a class="button secondary compact" href="/strategies?worker={{selectedWorkerId}}">View all</a></div>
-    <div class="strategy-list">
-      <article class="strategy-card strategy-summary"><div class="between"><h3>Sniper V1</h3><span class="badge green">Installed</span></div><p>Nested FVG retest · XAUUSD</p><div class="strategy-tags"><span>M15 / M5</span><span>Structural SL · 2R TP</span></div></article>
-      <article class="strategy-card strategy-summary"><div class="between"><h3>Lowkey Pyramid V1</h3><span class="badge amber">Signals only</span></div><p>Fresh H1/H4 zones · M3 sweep and shift</p><div class="strategy-tags"><span>Model B</span><span>One add · Basket BE</span></div><p class="strategy-note">Dashboard signal monitoring on demo accounts. Execution is not yet integrated.</p></article>
-      <article class="strategy-card strategy-summary"><div class="between"><h3>Moses 2024 V1</h3><span class="badge amber">Signals only</span></div><p>M15/M30 zones · M1/M5 structure, liquidity and retest</p><div class="strategy-tags"><span>Candidate / retest / confirmed</span><span>No orders</span></div></article>
-    </div>
+  <section class="panel"><div class="panel-head"><h2>How to run a strategy</h2></div>
+    <ol class="small"><li>Select a strategy above or in Bot control.</li><li>Choose tracking or supported execution mode.</li><li>Start the bot and monitor its outcomes in Activity log.</li></ol>
+    <p class="notice">The Execution Test generates synthetic directions, at most three attempts one minute apart. Demo only; no profitability claim. Only an explicitly authorized registered demo worker may submit orders.</p>
+    <a class="button secondary" href="/logs?worker={{selectedWorkerId}}">View activity log</a>
   </section>
 </div>
 <section class="panel spaced" id="moses-opportunities">
