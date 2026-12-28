@@ -19,3 +19,25 @@
 
 .worker-picker{display:flex;gap:6px;align-items:center}.worker-picker select{height:34px;min-width:110px;width:auto;padding:6px 8px}.worker-list-panel{margin-top:16px}.worker-link{color:var(--gold);text-decoration:underline;text-underline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 @media(max-width:760px){.top-actions{flex-wrap:wrap;justify-content:flex-end}.worker-picker select{min-width:0;max-width:112px}.topbar{align-items:flex-start}}
+/* System Manager */
+.system-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.system-heading h2,.system-card h2{margin:0 0 10px;font-size:18px}
+.system-heading p,.system-card p{margin:6px 0;overflow-wrap:anywhere}
+.system-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.system-grid-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.system-card{padding:18px;min-width:0;margin-bottom:0}
+.system-card>strong{display:block;font-size:20px;margin:8px 0;overflow-wrap:anywhere}
+.system-field{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(140,164,190,.15);padding:10px 0;font-size:13px}
+.system-field>span:first-child{flex-shrink:0;color:#94a7b9}
+.system-field code{font-size:11px;overflow-wrap:anywhere;text-align:right}
+.system-field>span:last-child{text-align:right;overflow-wrap:anywhere}
+.system-note{background:rgba(125,161,192,.08);border-radius:7px;padding:10px;font-size:13px}
+.system-pill{border:1px solid currentColor;border-radius:20px;padding:4px 10px;font-size:12px;white-space:nowrap}
+.system-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.system-actions button:disabled{opacity:.45;cursor:not-allowed}
+.system-operation{margin:0 0 14px}
+.system-event{display:flex;gap:11px;padding:12px 0;border-bottom:1px solid rgba(140,164,190,.15);align-items:flex-start}
+.system-event:last-child{border:none}.system-event p{margin:3px 0}
+.system-dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex-shrink:0;margin-top:5px}
+@media(max-width:1000px){.system-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.system-grid,.system-grid-two{grid-template-columns:1fr}.system-heading{align-items:flex-start}}
