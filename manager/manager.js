@@ -1,4 +1,4 @@
-// Independent dashboard supervisor. Never invokes MT5, submits trades or restarts the worker.
+// Independent dashboard supervisor. Never invokes MT5, submits trades or stops a worker.
 require('dotenv').config({path:require('node:path').join(__dirname,'../.env')});
 const fs=require('node:fs');
 const path=require('node:path');
@@ -42,7 +42,8 @@ async function acquireMaintenance(pool){
   const row=(await c.query('SELECT active FROM system_maintenance WHERE id=1 FOR UPDATE')).rows[0];
   if(!row||row.active)throw new Error('Maintenance gate is already active. Review local recovery instructions.');
   const active=(await c.query("SELECT id FROM bot_runs WHERE actual_state<>'stopped'")).rowCount;
-  if(active)throw new Error('Stop and drain all active strategy runs before applying an update.');
+  if(active)throw new Error('Stop and drain all active strategy runs before continuing.');
+  if((await c.query('SELECT id FROM managed_signal_slots WHERE pending_strategy IS NOT NULL')).rowCount)throw new Error('Cancel pending worker assignments before continuing.');
   await c.query('UPDATE system_maintenance SET active=TRUE WHERE id=1');await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
@@ -97,6 +98,22 @@ async function main(){
   s.job={...req,status:'running',phase:'start',updatedAt:now()};event('Operation received: '+req.action);
   let gated=false,merged=false,original=null,stageDir=null;
   try{
+   if(['restart-dashboard','start-worker'].includes(req.action)){
+    stage('maintenance','Checking for active runs and pending assignments.');await acquireMaintenance(pool);gated=true;hold=true;
+    let detail;
+    if(req.action==='restart-dashboard'){
+     stage('restart','Restarting dashboard only; MT5 and worker supervisors stay running.');
+     await stopDashboard();startDashboard();await awaitHealth();detail='Dashboard restarted; dashboard and database health verified.';
+    }else{
+     if(process.platform!=='win32')throw new Error('Registered Windows worker startup is available only on the Windows VPS.');
+     stage('start-worker','Checking the existing SOROS Trading Worker task.');
+     const result=await command('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'scripts','start-registered-worker.ps1')],root,45000);
+     const messages={'running':'The registered worker task is already running.','started':'Registered worker task is running; verify its MT5 heartbeat in Worker Manager.'};
+     if(!messages[result])throw new Error({'not-installed':'No default SOROS Trading Worker task is installed. Existing custom workers were not changed.','disabled':'The existing worker task is disabled.','unexpected-action':'The task does not point to this SOROS checkout; no process was started.','not-running':'Start was requested but the task did not report Running. Check local worker logs.'}[result]||'Worker task start could not be verified.');
+     detail=messages[result];
+    }
+    await releaseMaintenance(pool);gated=false;hold=false;finish('success',detail);return;
+   }
    stage('fetch','Checking GitHub main and deployed revision.');
    const v=await checkRepository();s.version=v;s.revision=v.installed;save();
    if(req.action==='check'){finish('success',v.blocker);return;}
@@ -154,7 +171,7 @@ async function main(){
    if(!jobBusy){
     const req=state.consume();
     if(req){
-     if(!/^[a-f0-9-]{36}$/.test(req.id)||!['check','apply'].includes(req.action)){event('Invalid local operation dropped.','error');continue;}
+     if(!/^[a-f0-9-]{36}$/.test(req.id)||!['check','apply','restart-dashboard','start-worker'].includes(req.action)){event('Invalid local operation dropped.','error');continue;}
      jobBusy=true;
      execute(req).catch(()=>event('Unexpected operation failure.','error')).finally(()=>{jobBusy=false;});
     }
