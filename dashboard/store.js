@@ -17,6 +17,7 @@ function normalizeRun(body,w){
  if(!MODES.has(mode)||!SYMBOLS.has(symbol)||!['sniper_v1','lowkey_v1','moses_2024_v1','execution_probe_v1'].includes(body.strategy_version_id))throw err('Select an installed strategy and supported gold symbol.');
  validateAccount(w);
  if(body.strategy_version_id==='execution_probe_v1'){
+  if(!Array.isArray(w.supported_strategies)||!w.supported_strategies.includes('execution_probe_v1'))throw err('This worker has not loaded Execution Test. Run npm start on the VPS to refresh the registered supervisor.',409);
   if(Number(w.account_mode)!==0||!['signals','demo'].includes(mode))throw err('Execution Test requires demo-account tracking or demo execution.',409);
   if(mode==='demo'&&(num(body.risk_money)>5||num(body.max_lots)>0.01))throw err('Execution Test cap: 0.01 lots and 5 account-currency units.',409);
  }
@@ -214,6 +215,8 @@ function repository(pool){
     status=EXCLUDED.status,detail=EXCLUDED.detail,last_seen=NOW()`,
     [workerId,text(a.login,30)||null,text(a.server,120)||null,Number.isInteger(a.mode)&&[0,1,2].includes(a.mode)?a.mode:null,text(a.currency,8)||null,SYMBOLS.has(body.symbol)?body.symbol:null,
       body.online===true,body.algo_allowed===true,body.real_armed===true,safeNumber(a.balance),safeNumber(a.equity),status,text(body.detail,500)]);
+   const supported=Array.isArray(body.supported_strategies)?[...new Set(body.supported_strategies.filter(x=>['sniper_v1','lowkey_v1','moses_2024_v1','execution_probe_v1'].includes(x)))]:null;
+   await c.query('UPDATE workers SET supported_strategies=$2 WHERE id=$1',[workerId,supported===null?null:JSON.stringify(supported)]);
    if(identity.host&&body.managed_slots_v1===true)
     await c.query('INSERT INTO worker_slot_hosts(worker_id,observed_at) VALUES($1,NOW()) ON CONFLICT(worker_id) DO UPDATE SET observed_at=EXCLUDED.observed_at',[workerId]);
    const monitor=body.online===true?monitoring(a):null;

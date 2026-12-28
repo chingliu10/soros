@@ -11,6 +11,8 @@ if (-not (Test-Path "manager/manager.js")) { throw "Update the checkout to the r
 $taskName = "SOROS Dashboard Manager"
 $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if ($existing -and $existing.State -eq "Running") {
+    & $node db/migrate.js
+    if ($LASTEXITCODE -ne 0) { throw "Database migration failed." }
     & (Join-Path $PSScriptRoot "install-control-center.ps1")
     Write-Host "Manager is already running. Open SOROS and choose System Manager."
     exit 0

@@ -96,7 +96,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const running=(d.activeRuns||d.runs.filter(r=>r.actual_state!=='stopped')).filter(r=>enrolled.has(r.worker_id));
   const worker=workers.find(w=>w.id===chosen)||null;
   const active=running.find(r=>r.worker_id===chosen)||null;
-  const workerChoices=[...enrolled.keys()].map(id=>{const w=workers.find(x=>x.id===id),r=running.find(x=>x.worker_id===id);return {id,selected:id===chosen,online:!!w?.online,account:w?.accountMode,server:w?.account_server,symbol:w?.symbol,run:r?.strategy_version_id,state:r?.actual_state||'idle'};});
+  const workerChoices=[...enrolled.keys()].map(id=>{const w=workers.find(x=>x.id===id),r=running.find(x=>x.worker_id===id);return {id,selected:id===chosen,online:!!w?.online,account:w?.accountMode,server:w?.account_server,symbol:w?.symbol,run:r?.strategy_version_id,state:r?.actual_state||'idle',registry:w?.supported_strategies?.length?String(w.supported_strategies.length)+' reported':'Not reported — refresh supervisor'};});
   const events=d.events.map(e=>({...e,summary:fmtEvent(e),when:timeText(e.occurred_at),runShort:e.run_id.slice(0,8)}));
   const mosesEvents=d.mosesEvents.map(e=>({...e,when:timeText(e.payload.decision_utc||e.occurred_at),stage:e.payload.stage,side:e.payload.side,parent:e.payload.parent_tf,structure:e.payload.structure_tf,classification:e.payload.classification,price:e.payload.signal_price,sweep:e.payload.has_sweep?"Yes":"No",session:e.payload.session}));
   const decisions=d.decisions.map(e=>({...e,when:timeText(e.occurred_at),outcome:e.payload.outcome,stage:e.payload.stage,reason:e.payload.reason,bar:e.payload.bar_close_utc}));
@@ -108,12 +108,12 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const strategyRows=STRATEGIES.map(s=>{
    const assignments=running.filter(r=>r.strategy_version_id===s.id).map(r=>({worker:r.worker_id,mode:r.mode,modeLabel:r.mode==='signals'?'Tracking signals':r.mode==='demo'?'Demo execution':'Real execution',state:r.actual_state,detail:r.detail}));
    const pending=[...slots.values()].filter(x=>x.pending_strategy===s.id).map(x=>({worker:x.id,modeLabel:'Tracking signals',state:'Provisioning',detail:x.detail}));
-   const idle=workers.filter(w=>w.online&&!running.some(r=>r.worker_id===w.id)&&!slots.get(w.id)?.pending_strategy&&(!s.demoOnly||Number(w.account_mode)===0));
+   const idle=workers.filter(w=>w.online&&(!s.diagnostic||w.supported_strategies?.includes(s.id))&&!running.some(r=>r.worker_id===w.id)&&!slots.get(w.id)?.pending_strategy&&(!s.demoOnly||Number(w.account_mode)===0));
    const preferred=s.diagnostic?idle.filter(w=>!w.managed):idle;
    const target=preferred.find(w=>w.id===chosen)||preferred[0]||idle[0];
    return {...s,assignments:[...assignments,...pending],targetWorker:target?.id,status:assignments.length?'Assigned':pending.length?'Provisioning':'Not started'};
   });
-  const availableStrategies=STRATEGIES.map(s=>({...s,optionLabel:s.execution==='Track signals only'?s.name+' · Signals only':s.diagnostic?s.name+' · Demo only':s.name,selected:s.id===requestedStrategy,disabled:s.demoOnly&&!lowkeyMode}));
+  const availableStrategies=STRATEGIES.map(s=>({...s,optionLabel:s.execution==='Track signals only'?s.name+' · Signals only':s.diagnostic?s.name+' · Demo only':s.name,selected:s.id===requestedStrategy,disabled:(s.demoOnly&&!lowkeyMode)||(s.diagnostic&&!worker?.supported_strategies?.includes(s.id))}));
   const snap=d.snapshot;
   const live=!!worker&&worker.online&&!!snap&&snap.account_login===worker.account_login&&snap.account_server===worker.account_server&&snap.account_mode===worker.account_mode&&snap.currency===worker.account_currency&&Date.now()-new Date(snap.observed_at).getTime()<40000;
   const positionsReady=live&&snap.position_count!==null&&Array.isArray(snap.positions);
