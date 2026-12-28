@@ -164,10 +164,11 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  });
  async function systemView(req){
   const selected=selectedWorker(req.query.worker),base=viewData(await repo.dashboard(selected),req,'system');
-  const [syncRows,gateRows,activeRows]=await Promise.all([
+  const [syncRows,gateRows,activeRows,pendingRows]=await Promise.all([
    pool.query('SELECT * FROM system_resync WHERE worker_id=$1',[selected]),
    pool.query('SELECT active FROM system_maintenance WHERE id=1'),
-   pool.query("SELECT id, worker_id, actual_state FROM bot_runs WHERE actual_state<>'stopped'")
+   pool.query("SELECT id, worker_id, actual_state FROM bot_runs WHERE actual_state<>'stopped'"),
+   pool.query("SELECT id FROM managed_signal_slots WHERE pending_strategy IS NOT NULL")
   ]);
   let status=null,queued=null,managerError=false;
   try{status=manager.read('status');queued=manager.read('request');}catch{managerError=true;}
@@ -181,18 +182,23 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
    dashboardStatus:available?status.dashboard:'Online (not supervised)',databaseStatus:'Online',managerStarted:timeText(status?.startedAt),
    installed:status?.revision||v?.installed||'Not checked',latest:v?.latest||'Not checked',checkedAt:timeText(v?.checkedAt),versionMessage:v?.blocker||'Check GitHub to compare versions.',
    changes:v?.changes||[],job:queued?{action:queued.action,status:'queued',phase:'waiting',detail:'Waiting for local manager.',updatedAt:queued.requestedAt}:job,
-   activeReplay:replay.recent().find(j=>['queued','running','cancelling'].includes(j.status)),timeline:(status?.timeline||[]).map(e=>({...e,when:timeText(e.at)})),canCheck:available&&!busy,canApply:available&&!busy&&v?.eligible&&!activeCount&&!maintenance,
+   activeReplay:replay.recent().find(j=>['queued','running','cancelling'].includes(j.status)),timeline:(status?.timeline||[]).map(e=>({...e,when:timeText(e.at)})),canCheck:available&&!busy,canApply:available&&!busy&&v?.eligible&&!activeCount&&!maintenance&&!pendingRows.rowCount,
+   canControl:available&&!busy&&!activeCount&&!maintenance&&!pendingRows.rowCount,pendingCount:pendingRows.rowCount,
    activeCount,maintenance,syncState,syncRequested:timeText(sync?.requested_at),snapshotVerified:verified,verifiedTime:timeText(sync?.verified_at),snapshot,workerDetail:base.worker?.detail,refreshError:false};
  }
  app.get('/system',auth,async(req,res)=>res.render('system',await systemView(req)));
  app.post('/system/update',auth,csrf,async(req,res)=>{
-  const action=req.body.action;if(!['check','apply'].includes(action))throw err('Unknown operation',400);
+  const action=req.body.action;if(!['check','apply','restart-dashboard','start-worker'].includes(action))throw err('Unknown operation',400);
   const status=manager.read('status');
   if(!manager.fresh(status))throw err('Local Manager is offline. Start the Windows Manager task.',409);
   if(status.job?.status==='running'||manager.read('request'))throw err('An operation is already in progress.',409);
   if(action==='apply'){
    if(!status.version?.eligible||req.body.target!==status.version.latest)throw err('Check GitHub first and review the current eligible revision.',409);
+  }
+  if(['apply','restart-dashboard','start-worker'].includes(action)){
+   if((await pool.query('SELECT active FROM system_maintenance WHERE id=1')).rows[0]?.active)throw err('Maintenance or replay is active.',409);
    if((await pool.query("SELECT id FROM bot_runs WHERE actual_state<>'stopped'")).rowCount)throw err('Stop and drain all active runs first.',409);
+   if((await pool.query('SELECT id FROM managed_signal_slots WHERE pending_strategy IS NOT NULL')).rowCount)throw err('Cancel pending worker assignments first.',409);
   }
   try{manager.request(action,action==='apply'?status.version.latest:null);}catch(e){if(e.code==='EEXIST')throw err('An operation is already queued.',409);throw e;}
   res.redirect('/system?worker='+encodeURIComponent(selectedWorker(req.body.worker)));
