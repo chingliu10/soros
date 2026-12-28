@@ -71,3 +71,10 @@ INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
 VALUES ('lowkey_v1','lowkey','1','C2_FRESH_SIGNALS_ONLY',
 '{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["H1","H4"],"confirmation":"M3","execution_enabled":false}')
 ON CONFLICT DO NOTHING;
+
+-- Moses 2024-inspired monitoring only. No execution modes enabled.
+INSERT INTO strategies(id,name,description) VALUES ('moses_2024','Moses 2024','Higher-timeframe parent zone and lower-timeframe structure, liquidity and retest') ON CONFLICT DO NOTHING;
+INSERT INTO strategy_versions(id,strategy_id,version,engine_model,manifest)
+VALUES ('moses_2024_v1','moses_2024','1','MOSES_2024_PARENT_STRUCTURE_V1',
+'{"symbol":"XAUUSD","broker_symbols":["XAUUSD","XAUUSDm","XAUUSDc"],"context":["M15","M30"],"confirmation":["M1","M5"],"execution_enabled":false,"execution_modes":["signals"]}')
+ON CONFLICT DO NOTHING;
