@@ -7,6 +7,17 @@
     <article class="panel system-card"><p class="small">MT5 · {{selectedWorkerId}}</p>{{#if worker}}<strong class="{{#if worker.online}}green{{else}}red{{/if}}">{{#if worker.online}}Online{{else}}Offline{{/if}}</strong><p class="small">{{worker.accountMode}} · {{worker.account_server}} · {{worker.symbol}}</p><p class="small">Heartbeat: {{worker.displaySeen}}</p><p class="small">Algo Trading: {{#if worker.algo_allowed}}Enabled{{else}}Disabled{{/if}}</p>{{else}}<strong class="amber">No heartbeat</strong><p class="small">Start the configured worker.</p>{{/if}}</article>
     <article class="panel system-card"><p class="small">Selected strategy</p>{{#if active}}<strong>{{active.strategy_version_id}}</strong><p class="small">Actual: {{active.actual_state}} · Desired: {{active.desired_state}}</p><p class="small">Mode: {{active.mode}}</p>{{else}}<strong>Idle</strong><p class="small">No active run on this worker.</p>{{/if}}</article>
   </div>
+  <article class="panel system-card system-operation"><div class="panel-head"><div><h2>Service controls</h2><p>Manage the background infrastructure without CMD. Strategy runs are controlled separately.</p></div><a class="button secondary" href="/workers?worker={{selectedWorkerId}}">Worker Manager</a></div>
+    <div class="system-actions">
+      <form method="post" action="/system/update" data-confirm="Start the existing registered Windows worker supervisor? No strategy run will be created or enabled."><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker" value="{{selectedWorkerId}}"><input type="hidden" name="action" value="start-worker"><button class="button primary" {{#unless canControl}}disabled{{/unless}}>Start registered worker</button></form>
+      <form method="post" action="/system/update" data-confirm="Restart only the dashboard? All strategy runs must be stopped. You may need to sign in again."><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="worker" value="{{selectedWorkerId}}"><input type="hidden" name="action" value="restart-dashboard"><button class="button secondary" {{#unless canControl}}disabled{{/unless}}>Restart dashboard</button></form>
+      <a class="button secondary" href="/logs?worker={{selectedWorkerId}}">View strategy logs</a>
+    </div>
+    {{#if activeCount}}<p class="small amber">Drain all active runs in Worker Manager before restarting or starting a supervisor.</p>{{/if}}
+    {{#if pendingCount}}<p class="small amber">Cancel pending worker assignments first.</p>{{/if}}
+    {{#if maintenance}}<p class="small amber">Maintenance or replay is active.</p>{{/if}}
+    <p class="small">Starts only the existing default SOROS Trading Worker task; no new token, task or strategy run. Restart leaves MT5, PostgreSQL and all worker processes untouched. If the dashboard is offline, use the Windows desktop SOROS Control Center shortcut.</p>
+  </article>
   <div class="system-grid system-grid-two">
     <article class="panel system-card"><h2>GitHub synchronization</h2>
       <div class="system-field"><span>Installed</span><code>{{installed}}</code></div>
