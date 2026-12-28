@@ -326,3 +326,41 @@ test('managed assignment is blocked during maintenance and cannot use another ho
   assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
  }finally{await pool.end();}
 });
+
+test('service controls queue only fixed authenticated operations and block active or pending runs',async()=>{
+ const {app,pool}=setup();
+ const state=require('../manager/state');
+ const {acquireMaintenance,releaseMaintenance}=require('../manager/manager');
+ const previous=process.env.SOROS_MANAGER_DATA_DIR;
+ const temp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'soros-service-controls-'));
+ process.env.SOROS_MANAGER_DATA_DIR=temp;
+ try {
+  state.write('status',{heartbeat:new Date().toISOString(),dashboard:'online'});
+  await request(app).post('/system/update').type('form').send({action:'start-worker'}).expect(302);
+  const {a,csrf}=await login(app);
+  const post=(action,additional={})=>a.post('/system/update').type('form').send({csrf,action,worker:'mt5-01',...additional});
+  const page=await a.get('/system').expect(200);
+  assert.match(page.text,/Start registered worker/);assert.match(page.text,/Restart dashboard/);
+  await post('start-worker',{csrf:'invalid'}).expect(403);
+  await post('run-command').expect(400);
+  await post('start-worker',{task:'arbitrary-task',target:'untrusted.exe'}).expect(302);
+  const queued=state.read('request');assert.equal(queued.action,'start-worker');assert.equal(queued.target,null);assert.equal(queued.task,undefined);
+  await post('restart-dashboard').expect(409);
+  assert.equal(state.consume().id,queued.id);
+  await post('restart-dashboard').expect(302);assert.equal(state.consume().action,'restart-dashboard');
+  assert.equal((await pool.query('SELECT id FROM bot_runs')).rowCount,0);
+  await acquireMaintenance(pool);await post('start-worker').expect(409);await releaseMaintenance(pool);
+  await heartbeat(app,{...online,managed_slots_v1:true}).expect(200);
+  await a.post('/runs').type('form').send({csrf,worker_id:'mt5-01',strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'signals'}).expect(302);
+  await post('restart-dashboard').expect(409);await post('start-worker').expect(409);
+  assert.equal(state.read('request'),null);
+  await pool.query("UPDATE bot_runs SET actual_state='stopped',desired_state='stopped'");
+  await pool.query("INSERT INTO managed_signal_slots(id,parent_id,slot_number,account_login,account_server,account_currency,symbol,pending_strategy) VALUES('mt5-01__slot2','mt5-01',2,'1234','Test-Demo','USD','XAUUSDm','moses_2024_v1')");
+  await post('start-worker').expect(409);await assert.rejects(acquireMaintenance(pool),/Cancel pending/);
+  assert.equal(state.read('request'),null);
+  assert.throws(()=>state.request('anything-else'),/Unsupported/);
+ }finally{
+  if(previous===undefined)delete process.env.SOROS_MANAGER_DATA_DIR;else process.env.SOROS_MANAGER_DATA_DIR=previous;
+  fs.rmSync(temp,{recursive:true,force:true});await pool.end();
+ }
+});
