@@ -50,6 +50,7 @@ function monitoring(a){
   balance:safeNumber(a.balance),equity:safeNumber(a.equity),floating:safeNumber(a.floating_profit),positions,count};
 }
 function repository(pool){
+ async function gate(c){const row=(await c.query('SELECT active FROM system_maintenance WHERE id=1 FOR UPDATE')).rows[0];if(!row||row.active)throw err('System maintenance is active. New runs and resumes are blocked.',409);}
  async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  return {
  async dashboard(workerId){
@@ -68,6 +69,7 @@ function repository(pool){
  },
  async createRun(body,actor){
   return tx(async c=>{
+   await gate(c);
    const w=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[body.worker_id])).rows[0];const r=normalizeRun(body,w);
    if((await c.query("SELECT id FROM bot_runs WHERE worker_id=$1 AND actual_state<>'stopped'",[w.id])).rowCount)throw err('Drain the existing run before creating another.',409);
    const sameAccount=r.mode==='signals'?
@@ -83,6 +85,7 @@ function repository(pool){
  async command(id,desired,actor,confirm){
   if(!DESIRED.has(desired))throw err('Unknown command');
   return tx(async c=>{
+   if(desired==='running')await gate(c);
    const r=(await c.query('SELECT * FROM bot_runs WHERE id=$1 FOR UPDATE',[id])).rows[0];
    if(!r)throw err('Run not found',404);
    if(r.actual_state==='stopped')throw err('Run already stopped; create a new run.',409);
@@ -115,6 +118,11 @@ function repository(pool){
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(worker_id) DO UPDATE SET account_login=EXCLUDED.account_login,account_server=EXCLUDED.account_server,account_mode=EXCLUDED.account_mode,
      currency=EXCLUDED.currency,observed_at=EXCLUDED.observed_at,floating_profit=EXCLUDED.floating_profit,position_count=EXCLUDED.position_count,positions=EXCLUDED.positions`,
      [workerId,monitor.login,monitor.server,monitor.mode,monitor.currency,monitor.observed,monitor.floating,monitor.count,monitor.positions===null?null:JSON.stringify(monitor.positions)]);
+    if(monitor.count!==null){
+     const sync=(await c.query('SELECT * FROM system_resync WHERE worker_id=$1',[workerId])).rows[0];
+     if(sync&&!sync.verified_at&&new Date(monitor.observed)>new Date(sync.requested_at)&&Date.now()-new Date(sync.requested_at).getTime()<=60000&&(!sync.baseline_at||new Date(monitor.observed)>new Date(sync.baseline_at)))
+      await c.query('UPDATE system_resync SET verified_at=$2 WHERE worker_id=$1 AND requested_at=$3 AND verified_at IS NULL',[workerId,monitor.observed,sync.requested_at]);
+    }
     if(monitor.balance!==null&&monitor.equity!==null)
      await c.query('INSERT INTO account_equity_samples(account_login,account_server,account_mode,currency,sample_time,balance,equity) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
       [monitor.login,monitor.server,monitor.mode,monitor.currency,monitor.sampleTime,monitor.balance,monitor.equity]);
