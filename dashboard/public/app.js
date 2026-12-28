@@ -36,16 +36,20 @@ async function poll(){
   const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['system-status','worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.
-   if(current&&next&&!current.querySelector('details[open]'))current.replaceWith(next);
+   if(current&&next&&(id==='system-status'||!current.querySelector('details[open]'))){
+    if(id==='system-status'&&current.querySelector('details[open]'))next.querySelector('details')?.setAttribute('open','');
+    if(id!=='system-status'||!current.contains(document.activeElement))current.replaceWith(next);
+   }
   }
   const current=document.getElementById('bot-control'),next=doc.getElementById('bot-control');
   if(current&&next&&current.dataset.stateKey!==next.dataset.stateKey&&!current.contains(document.activeElement)&&!edited){
     current.replaceWith(next);wire();
   }
+  wire();
   drawEquity();
  }catch(e){/* Keep last known state and timestamp; worker lease is independent of the browser. */}
  finally{polling=false;}
