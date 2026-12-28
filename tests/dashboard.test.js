@@ -157,3 +157,26 @@ test('enrolled workers run different strategy signals in parallel, with isolated
   await a.post('/runs').type('form').send({...first,worker_id:'mt5-02',mode:'demo',...limits}).expect(302);
  }finally{await pool.end();}
 });
+
+
+test('Moses 2024 signals only on assigned demo: registration, event relay, execution blocked',async()=>{
+ const {app,pool}=setup();
+ try{
+  await heartbeat(app,online).expect(200);
+  const {a,csrf}=await login(app);
+  const page=await a.get('/').expect(200);
+  assert.match(page.text,/value="moses_2024_v1"/);
+  const base={csrf,worker_id:'mt5-01',strategy_version_id:'moses_2024_v1',symbol:'XAUUSDm'};
+  await a.post('/runs').type('form').send({...base,mode:'demo'}).expect(409);
+  await a.post('/runs').type('form').send({...base,mode:'real'}).expect(409);
+  await a.post('/runs').type('form').send({...base,mode:'signals'}).expect(302);
+  const run=(await heartbeat(app,online).expect(200)).body.run;
+  assert.equal(run.strategy_version_id,'moses_2024_v1');
+  assert.equal(run.mode,'signals');
+  const event={id:'e'.repeat(64),run_id:run.id,payload:{utc:new Date().toISOString(),event:'MOSES_OPPORTUNITY',stage:'CANDIDATE',side:'BUY',parent_id:'M15:test',symbol:'XAUUSDm'}};
+  await heartbeat(app,{...online,run:{id:run.id,state:'running'},events:[event]}).expect(200);
+  assert.equal((await pool.query("SELECT * FROM events WHERE event_type='MOSES_OPPORTUNITY'")).rowCount,1);
+  assert.match((await a.get('/logs').expect(200)).text,/MOSES_OPPORTUNITY/);
+  const overview=await a.get('/').expect(200);assert.match(overview.text,/Moses 2024 opportunities/);assert.match(overview.text,/CANDIDATE/);
+ }finally{await pool.end();}
+});

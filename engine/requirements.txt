@@ -1,2 +1,4 @@
 numpy>=1.24.4,<3
 MetaTrader5>=5.0.4424; platform_system == "Windows"
+
+tzdata>=2024.1; platform_system == "Windows"
