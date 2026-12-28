@@ -15,6 +15,8 @@
     <nav>
       <a href="/?worker={{selectedWorkerId}}" class="{{#if (eq page 'overview')}}selected{{/if}}"><span>◈</span> Overview</a>
       <a href="/strategies?worker={{selectedWorkerId}}" class="{{#if (eq page 'strategies')}}selected{{/if}}"><span>▤</span> Strategies</a>
+      <a href="/inspector?worker={{selectedWorkerId}}" class="{{#if (eq page 'inspector')}}selected{{/if}}"><span>⌕</span> Strategy Inspector</a>
+      <a href="/replay?worker={{selectedWorkerId}}" class="{{#if (eq page 'replay')}}selected{{/if}}"><span>▷</span> Historical Replay</a>
       <a href="/positions?worker={{selectedWorkerId}}" class="{{#if (eq page 'positions')}}selected{{/if}}"><span>◉</span> Positions</a>
       <a href="/trades?worker={{selectedWorkerId}}" class="{{#if (eq page 'trades')}}selected{{/if}}"><span>⇄</span> Trades</a>
       <a href="/analytics?worker={{selectedWorkerId}}" class="{{#if (eq page 'analytics')}}selected{{/if}}"><span>▥</span> Analytics</a>
