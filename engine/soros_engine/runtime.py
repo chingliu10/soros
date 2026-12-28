@@ -162,6 +162,7 @@ class Bot:
         self.trade_mode=int(acct.trade_mode);self.is_real=args.mode=='real'
         self.last_notice=0
         self.strategy=load_strategy(getattr(args,'strategy','sniper_v1'))
+        self.is_probe=self.strategy.STRATEGY_ID=='execution_probe_v1'
         self.control_file=getattr(args,'control_file',None)
         self.last_control=None;self.last_heartbeat=0
     def control(self):
@@ -193,6 +194,8 @@ class Bot:
         if ac is None or term is None or not term.connected:raise NotReady('MT5 disconnected')
         if int(ac.login)!=self.login or str(ac.server)!=self.server or int(ac.trade_mode)!=self.trade_mode:
             raise SafetyStop('Account changed; exiting. Reopen bot on intended account.')
+        if self.is_probe and (int(ac.trade_mode)!=getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0) or self.a.mode not in ('signals','demo')):
+            raise SafetyStop('Execution Test requires a demo account')
         if execute:
             if self.a.mode not in ('demo','real'):raise SafetyStop('Read-only mode cannot execute')
             if not ac.trade_allowed or not ac.trade_expert or not term.trade_allowed or getattr(term,'tradeapi_disabled',False):
@@ -365,7 +368,7 @@ class Bot:
         m=self.mt5;a=self.a;s=int(plan['direction']);info=self.sym_info()
         # No late entry after the explicitly fixed live window.
         tick=fresh_tick(m,self.symbol);current=int(tick.time_msc)
-        if nowms()-close_ms>ENTRY_GAP_MS or current<plan['decision_ms']+LATENCY_MS:
+        if nowms()-close_ms>ENTRY_GAP_MS or current<plan['decision_ms']+(0 if self.is_probe else LATENCY_MS):
             raise NotReady('Entry window expired or execution quote not ready')
         if self.strategy.policy_deadline(current,self.strategy.MAX_HOURS,True) is None:raise NotReady('Daily entry cutoff')
         entry=float(tick.ask if s==1 else tick.bid)
@@ -383,7 +386,7 @@ class Bot:
         allowed=int(info.trade_mode)
         # MT5 symbol trade modes: FULL=4, LONGONLY=1, SHORTONLY=2.
         if allowed!=4 and allowed!=(1 if s==1 else 2):raise SafetyStop('Symbol does not permit this entry direction')
-        comment='NFVG'+str(close_ms//1000)+('B' if s==1 else 'S')
+        comment=self.strategy.COMMENT_PREFIX+str(close_ms//1000)+('B' if s==1 else 'S')
         req=deal_request(m,self.symbol,info,s,vol,tick,a.max_slippage,comment,sl=stop,tp=target)
         req=check_request(m,req,info)
         # Verify fresh current quote after validation and avoid submitting stale plan.
@@ -416,7 +419,57 @@ class Bot:
             time.sleep(.25)
         self.store.halt('Submission could not be uniquely matched to an open position; manually reconcile.')
         return True
+    def run_probe(self):
+        """One synthetic attempt per minute, at most three per managed run.
+        The normal order/protection/reconciliation path remains the sole executor.
+        """
+        state=self.store.data
+        if state.get('probe',{}).get('run_id')!=self.a.run_id:
+            state['probe']=dict(run_id=self.a.run_id,attempts=0,next_ms=nowms()+self.strategy.INTERVAL_MS,complete=False)
+            self.store.save()
+        probe=state['probe'];last_reason=''
+        while True:
+            try:
+                self.verify_account(False)
+                ready=True if self.a.mode=='signals' else self.reconcile()
+                action=self.control()
+                if action!=self.last_control:
+                    self.last_control=action;self.store.log('CONTROL_STATE',action=action)
+                self.heartbeat()
+                if action=='DRAIN' and ready:
+                    self.store.log('DRAINED',reason='No test position or pending order outstanding')
+                    return
+                if probe['attempts']>=self.strategy.MAX_ATTEMPTS:
+                    if ready and not probe['complete']:
+                        probe['complete']=True;self.store.save()
+                        self.store.log('PROBE_COMPLETE',attempts=probe['attempts'],reason='Synthetic test completed; drain and stop to repeat')
+                elif nowms()>=probe['next_ms']:
+                    probe['next_ms']=nowms()+self.strategy.INTERVAL_MS
+                    self.store.save()
+                    if not ready or action!='RUN':
+                        self.store.log('PROBE_BLOCKED',reason=state.get('halt') or ('Entry paused by control or lease' if action!='RUN' else 'Existing exposure or reconciliation required'))
+                    else:
+                        # Persist attempt BEFORE generating/submitting, never catch up missed intervals.
+                        probe['attempts']+=1;self.store.save()
+                        when=nowms()
+                        try:
+                            tick=fresh_tick(self.mt5,self.symbol)
+                            plan=self.strategy.synthetic_plan(tick,self.sym_info())
+                            self.store.log('PROBE_SIGNAL',attempt=probe['attempts'],**plan)
+                            self.make_entry(plan,when)
+                        except (NotReady,SafetyStop) as ex:
+                            self.store.log('PROBE_SKIPPED',attempt=probe['attempts'],reason=str(ex))
+                            if state.get('pending') or state.get('active'):
+                                self.store.halt(str(ex));raise
+                last_reason=''
+                time.sleep(POLL)
+            except NotReady as ex:
+                if str(ex)!=last_reason:
+                    self.store.log('WAIT',reason=str(ex));last_reason=str(ex)
+                time.sleep(.5)
+
     def run(self):
+        if self.is_probe:return self.run_probe()
         state=self.store.data;last_reason=''
         trace={};trace_bar=0
         while True:
@@ -497,6 +550,14 @@ class Bot:
                 time.sleep(.5)
 
 def validate_args(mt5,a,acct):
+    if getattr(a,'strategy','sniper_v1')=='execution_probe_v1':
+        strategy=load_strategy('execution_probe_v1')
+        if a.mode not in ('signals','demo') or int(acct.trade_mode)!=getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
+            raise SafetyStop('Execution Test requires a demo account')
+        if not getattr(a,'run_id',None) or not getattr(a,'control_file',None):
+            raise SafetyStop('Execution Test requires a managed dashboard run')
+        if a.mode=='demo' and (a.max_lots is None or a.risk_money is None or a.max_lots>strategy.MAX_LOTS or a.risk_money>strategy.MAX_RISK):
+            raise SafetyStop('Execution Test limit: 0.01 lots and 5 account-currency units')
     if a.mode=='signals':return
     mode=int(acct.trade_mode)
     if a.mode=='demo' and mode!=getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
@@ -518,7 +579,7 @@ def validate_args(mt5,a,acct):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--strategy',default='sniper_v1',choices=['sniper_v1'])
+    p.add_argument('--strategy',default='sniper_v1',choices=['sniper_v1','execution_probe_v1'])
     p.add_argument('--run-id',help='Immutable control-plane run ID')
     p.add_argument('--control-file',help='Local expiring control lease written by supervisor')
     p.add_argument('--telemetry-file',help='Local append-only run telemetry spool')
@@ -580,7 +641,7 @@ def main():
             elif input('Type '+phrase+': ').strip()!=phrase:raise SafetyStop('Real execution not armed')
         safe_server=''.join(c if c.isalnum() or c in '-_' else '_' for c in str(acct.server))
         # Stable lock/state across restarts and arbitrary working directories.
-        suffix='signals' if a.mode=='signals' else 'execution'
+        suffix=('probe_signals' if a.strategy=='execution_probe_v1' else 'signals') if a.mode=='signals' else 'execution'
         root=Path.home()/'nested_fvg_bot'/('%s_%s_%s_%s'%(acct.login,safe_server,a.symbol,suffix))
         st=Store(root,a.telemetry_file)
         if a.control_file and a.mode!='signals':
@@ -597,7 +658,7 @@ def main():
             if input('Verify MT5 history manually first. Type CLEAR to accept and clear halt: ')!='CLEAR':
                 raise SafetyStop('State not cleared')
             st.data.update(halt='',pending=None,active=None,last_bar=(nowms()//300000)*300000);st.save()
-        st.log('START',mode=a.mode,model=MODEL,strategy=a.strategy,run_id=a.run_id,symbol=a.symbol,account_currency=acct.currency,
+        st.log('START',mode=a.mode,model=getattr(bot.strategy,'MODEL_VERSION',MODEL),strategy=a.strategy,run_id=a.run_id,symbol=a.symbol,account_currency=acct.currency,
                state_folder=str(root),risk_money=a.risk_money,max_lots=a.max_lots,max_spread=a.max_spread,
                max_slippage=a.max_slippage,warning='Keep MT5 and bot running for timed exit; no true risk guarantee')
         if st.data.get('halt'):st.log('EXISTING_HALT',reason=st.data['halt'])
@@ -812,6 +873,53 @@ def tests():
                     result=read_setup(m,'XAUUSDm',m.info,close_ms,d)
                 assert bool(result)==passed
                 assert d['signal_candidates'][0]['status']==expected
+    def t_probe_roundtrip(side):
+        with tempfile.TemporaryDirectory() as td:
+            m=FakeMT5();a=args();a.strategy='execution_probe_v1';a.run_id='probe-1';a.control_file=str(Path(td)/'lease.json')
+            a.max_lots=.01;a.risk_money=3.
+            Path(a.control_file).write_text(json.dumps(dict(run_id=a.run_id,action='RUN',updated_ms=fixed)))
+            validate_args(m,a,m.ac)
+            s=Store(td)
+            try:
+                b=Bot(m,a,m.ac,s);p=b.strategy.synthetic_plan(m.symbol_info_tick(a.symbol),m.info,side)
+                assert p['synthetic'] and b.make_entry(p,fixed)
+                assert len(m.ps)==1 and m.ps[0].volume==.01 and m.ps[0].comment.startswith('TEST')
+                assert m.ps[0].sl>0 and m.ps[0].tp>0 and s.data['active']['deadline_ms']==fixed+30000
+                assert not s.data['halt']
+                s.data['active']['deadline_ms']=fixed-1;s.save()
+                b.reconcile();b.reconcile()
+                assert not m.ps and not s.data['active'] and b.reconcile()
+                m.ac.trade_mode=2
+                rejects(lambda:validate_args(m,a,m.ac))
+                rejects(lambda:b.verify_account(True))
+                assert len([x for x in m.sent if 'position' not in x and x['action']==m.TRADE_ACTION_DEAL])==1
+            finally:s.lock.close()
+    def t_probe_schedule():
+        with tempfile.TemporaryDirectory() as td:
+            m=FakeMT5();a=args('signals');a.strategy='execution_probe_v1';a.run_id='probe-signal'
+            a.control_file=str(Path(td)/'lease.json')
+            s=Store(td)
+            prior_now,prior_sleep=globals()['nowms'],time.sleep
+            clock=[fixed]
+            globals()['nowms']=lambda:clock[0]
+            def advance(_):
+                clock[0]+=15000
+                if clock[0]>fixed+600000:raise AssertionError('Synthetic test failed to stop after cap')
+            time.sleep=advance
+            try:
+                b=Bot(m,a,m.ac,s);b.heartbeat=lambda:None
+                b.control=lambda:'DRAIN' if s.data.get('probe',{}).get('complete') else 'RUN'
+                b.run()
+                rows=[json.loads(x) for x in (Path(td)/'events.jsonl').read_text().splitlines()]
+                assert [x['event'] for x in rows].count('PROBE_SIGNAL')==3
+                assert [x['event'] for x in rows].count('SIGNAL')==3
+                assert [x['event'] for x in rows].count('PROBE_COMPLETE')==1
+                assert rows[-1]['event']=='DRAINED' and not m.sent
+                # Restarting the same run does not reset the attempt cap.
+                s.lock.close();s=Store(td);b=Bot(m,a,m.ac,s);b.heartbeat=lambda:None;b.control=lambda:'DRAIN';b.run()
+                assert s.data['probe']['attempts']==3
+            finally:
+                globals()['nowms']=prior_now;time.sleep=prior_sleep;s.lock.close()
     try:
         check('structural SL, 2R and UTC exit cutoff',t_prices)
         check('demo/real identity, explicit opt-in and hedging guards',t_accounts)
@@ -825,9 +933,12 @@ def tests():
         check('foreign position and account-change protection',t_foreign)
         check('per-candle diagnostics and JSON log persistence',t_trace)
         check('containment, HTF, stop rejection and eligible-signal explanations',t_trace_rejections)
+        check('synthetic demo BUY, protective SL/TP and timed exit',lambda:t_probe_roundtrip(1))
+        check('synthetic demo SELL, protective SL/TP and timed exit',lambda:t_probe_roundtrip(-1))
+        check('three bounded synthetic tracking attempts, restart and drain without orders',t_probe_schedule)
     finally:
         globals()['nowms']=old_now;time.sleep=old_sleep
-    print('%d/%d offline checks passed. NO MT5 connection or broker orders were made.'%(len(results),12))
+    print('%d/%d offline checks passed. NO MT5 connection or broker orders were made.'%(len(results),15))
 
 if __name__=='__main__':
     main()
