@@ -1,5 +1,5 @@
 // Read-only aggregation: never infer a signal, trade or missing gate from absent events.
-const names={sniper_v1:'Sniper V1',lowkey_v1:'Lowkey V1',moses_2024_v1:'Moses 2024 V1'};
+const names={sniper_v1:'Sniper V1',lowkey_v1:'Lowkey V1',moses_2024_v1:'Moses 2024 V1',execution_probe_v1:'Execution Test'};
 const label=s=>String(s||'Unreported').replaceAll('_',' ');
 const text=x=>typeof x==='string'?x:'';
 const stamp=x=>{const t=new Date(x);return x&&Number.isFinite(t.getTime())?t.toISOString().replace('T',' ').slice(0,19)+' UTC':'—';};
