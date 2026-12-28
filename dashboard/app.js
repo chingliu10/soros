@@ -23,6 +23,19 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
    throw new Error('Configure a unique additional worker ID and token of at least 32 characters');
   enrolled.set(id,token);
  }
+ const hosts=new Map(enrolled);
+ let slots=new Map();
+ async function refreshSlots(){
+  const current=new Map();
+  for(const slot of await repo.managedSlots()){
+   if(!hosts.has(slot.parent_id)||hosts.has(slot.id)||slot.id!==slot.parent_id+'__slot'+slot.slot_number)continue;
+   current.set(slot.id,slot);
+  }
+  // Replace derived identities; statically enrolled hosts are preserved.
+  for(const id of enrolled.keys())if(!hosts.has(id))enrolled.delete(id);
+  for(const [id,slot] of current)enrolled.set(id,crypto.createHmac('sha256',hosts.get(slot.parent_id)).update('soros-slot-v1:'+id).digest('hex'));
+  slots=current;
+ }
  function selectedWorker(value){return typeof value==='string'&&enrolled.has(value)?value:workerId;}
  const app=express(),repo=repository(pool),sessions=new Map(),replay=createReplay(pool);
  app.disable('x-powered-by');app.engine('hbs',engine({extname:'.hbs',defaultLayout:'main',helpers:{
@@ -35,7 +48,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  app.use(express.json({limit:'3mb'}));app.use(express.urlencoded({extended:false,limit:'16kb'}));
  const cookieName='soros_sid';
  function session(req){const pair=String(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='));const id=pair?.slice(cookieName.length+1);const s=sessions.get(id);if(s&&s.expires>Date.now())return{id,...s};if(id)sessions.delete(id);return null;}
- function auth(req,res,next){req.session=session(req);if(!req.session)return res.redirect('/login');res.locals.csrf=req.session.csrf;next();}
+ async function auth(req,res,next){req.session=session(req);if(!req.session)return res.redirect('/login');res.locals.csrf=req.session.csrf;await refreshSlots();next();}
  function csrf(req,res,next){if(!same(req.body.csrf,req.session.csrf))return next(err('Invalid session token. Reload the page and try again.',403));next();}
  const limiter=new Map();
  app.get('/login',(req,res)=>session(req)?res.redirect('/'):res.render('login',{login:true,title:'Sign in'}));
@@ -54,14 +67,25 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  app.post('/logout',auth,csrf,(req,res)=>{sessions.delete(req.session.id);res.clearCookie(cookieName,{path:'/'});res.redirect('/login');});
  app.get('/healthz',(req,res)=>res.json({status:'ok',pid:process.pid}));
  app.post('/api/worker/:id/heartbeat',async(req,res)=>{
-  if(!enrolled.has(req.params.id)||!same(req.get('Authorization'),'Bearer '+enrolled.get(req.params.id)))throw err('Unauthorized',401);
-  res.json(await repo.heartbeat(req.params.id,req.body));
+  if(!req.body||typeof req.body!=='object'||Array.isArray(req.body))throw err('Invalid heartbeat',400);
+  await refreshSlots();
+  const id=req.params.id;
+  if(!enrolled.has(id)||!same(req.get('Authorization'),'Bearer '+enrolled.get(id)))throw err('Unauthorized',401);
+  const slot=slots.get(id);
+  const result=await repo.heartbeat(id,req.body,{slot,host:hosts.has(id)});
+  if(slot?.pending_strategy){
+   try{await repo.activateSlot(id);}catch(e){console.error('Managed assignment failed',e.code||e.message);}
+  }
+  if(hosts.has(id)&&req.body.managed_slots_v1===true){
+   result.managed_slots=(await repo.managedSlots()).filter(s=>s.parent_id===id&&!hosts.has(s.id)).map(s=>({id:s.id,slot_number:s.slot_number,login:s.account_login,server:s.account_server,currency:s.account_currency,symbol:s.symbol}));
+  }
+  res.json(result);
  });
  function viewData(d,req,page){
   const chosen=selectedWorker(req.query.worker);
   const workers=d.workers.filter(w=>enrolled.has(w.id)).map(w=>{
    const fresh=Date.now()-new Date(w.last_seen).getTime()<30000,online=fresh&&w.online;
-   return {...w,online,stale:!fresh,statusLabel:!fresh?'offline':w.status,displaySeen:timeText(w.last_seen),accountMode:({0:'Demo',1:'Contest',2:'Real'})[w.account_mode]||'Unknown',canTrade:online&&w.algo_allowed};
+   return {...w,online,stale:!fresh,statusLabel:!fresh?'offline':w.status,displaySeen:timeText(w.last_seen),accountMode:({0:'Demo',1:'Contest',2:'Real'})[w.account_mode]||'Unknown',managed:slots.has(w.id),canTrade:online&&w.algo_allowed&&!slots.has(w.id)};
   });
   const running=d.runs.filter(r=>r.actual_state!=='stopped');
   const worker=workers.find(w=>w.id===chosen)||null;
@@ -72,7 +96,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const decisions=d.decisions.map(e=>({...e,when:timeText(e.occurred_at),outcome:e.payload.outcome,stage:e.payload.stage,reason:e.payload.reason,bar:e.payload.bar_close_utc}));
   const demoMode=!!worker&&worker.canTrade&&worker.account_mode===0;
   const lowkeyMode=!!worker&&worker.account_mode===0;
-  const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2;
+  const realMode=!!worker&&worker.online&&worker.real_armed&&worker.account_mode===2&&!slots.has(chosen);
   const canStart=!!worker&&worker.online&&!active;
   const snap=d.snapshot;
   const live=!!worker&&worker.online&&!!snap&&snap.account_login===worker.account_login&&snap.account_server===worker.account_server&&snap.account_mode===worker.account_mode&&snap.currency===worker.account_currency&&Date.now()-new Date(snap.observed_at).getTime()<40000;
@@ -81,7 +105,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
   const samples=(d.samples||[]).map(s=>({time:new Date(s.sample_time).getTime(),balance:Number(s.balance),equity:Number(s.equity)})).filter(s=>Number.isFinite(s.time)&&Number.isFinite(s.balance)&&Number.isFinite(s.equity));
   const performance=d.performance.map(p=>({...p,winRate:Number(p.trades)>0?(100*Number(p.wins)/Number(p.trades)).toFixed(1)+'%':'—'}));
   return {title:({trades:'Trades',logs:'Activity log',strategies:'Strategies',positions:'Live positions',analytics:'Analytics'})[page]||'Overview',page,worker,workers,active,canStart,realMode,
-    demoMode,lowkeyMode,workerChoices,selectedWorkerId:chosen,currentPath:req.path,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
+    demoMode,lowkeyMode,managedOnly:slots.has(chosen),workerChoices,selectedWorkerId:chosen,currentPath:req.path,hasWorker:!!worker,csrf:req.session.csrf,runs:d.runs.map(r=>({...r,created:timeText(r.created_at),short:r.id.slice(0,8)})),
     events,decisions,mosesEvents,trades:d.trades.map(t=>({...t,opened:timeText(t.opened_at),closed:timeText(t.closed_at),net:money(t.net_profit)})),
     performance,live,positionsReady,livePositions,positionsTruncated:positionsReady&&snap.position_count>livePositions.length,positionCount:positionsReady?snap.position_count:null,floatingProfit:live?snap.floating_profit:null,snapshotTime:live?timeText(snap.observed_at):null,samples,sampleCount:samples.length,sampleStart:samples.length?timeText(samples[0].time):null,sampleEnd:samples.length?timeText(samples[samples.length-1].time):null,activeCount:running.length,tradeCount:d.trades.length,signalCount:events.filter(e=>e.event_type==='SIGNAL').length,updatedAt:timeText(new Date())};
  }
@@ -112,6 +136,32 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  app.get('/api/replay/:id',auth,(req,res)=>res.json(replay.get(req.params.id)));
  app.post('/api/replay/:id/cancel',auth,replayCsrf,(req,res)=>res.json(replay.cancel(req.params.id)));
  app.get('/api/replay/:id/result',auth,(req,res)=>res.sendFile(replay.result(req.params.id)));
+ app.get('/workers',auth,async(req,res)=>{
+  const chosen=selectedWorker(req.query.worker);
+  const [d,caps,active]=await Promise.all([repo.dashboard(chosen),repo.capableHosts(),repo.activeRuns()]);
+  const base=viewData(d,req,'workers');
+  const machines=[...hosts.keys()].map(id=>{
+   const w=base.workers.find(x=>x.id===id),cap=caps.find(x=>x.worker_id===id);
+   const capable=!!cap&&Date.now()-new Date(cap.observed_at)<30000;
+   const children=[...slots.values()].filter(x=>x.parent_id===id);
+   return {id,online:!!w?.online,capable,ready:!!w?.online&&w.account_mode===0&&capable,mode:w?.accountMode||'Unknown',server:w?.account_server,symbol:w?.symbol,capacity:children.length,active:active.find(x=>x.worker_id===id)};
+  });
+  const rows=[...enrolled.keys()].map(id=>{
+   const w=base.workers.find(x=>x.id===id),slot=slots.get(id),run=active.find(r=>r.worker_id===id);
+   return {id,w,slot,run,online:!!w?.online,status:run?.actual_state||(slot?.pending_strategy?'Provisioning':w?.online?'Idle':'Offline'),
+    requested:slot?.pending_strategy,assignment:slot?.detail,detail:w?.detail};
+  });
+  res.render('workers',{...base,title:'Worker Manager',machines,workerRows:rows});
+ });
+ app.post('/workers/launch',auth,csrf,async(req,res)=>{
+  if(!hosts.has(req.body.parent))throw err('Unknown registered machine.',400);
+  await repo.allocateSlot(req.body.parent,req.body.strategy,adminUser,[...hosts.keys()]);
+  res.redirect('/workers?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));
+ });
+ app.post('/workers/:id/cancel',auth,csrf,async(req,res)=>{
+  if(!slots.has(req.params.id))throw err('Unknown managed worker.',404);
+  await repo.cancelSlot(req.params.id,adminUser);res.redirect('/workers?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));
+ });
  async function systemView(req){
   const selected=selectedWorker(req.query.worker),base=viewData(await repo.dashboard(selected),req,'system');
   const [syncRows,gateRows,activeRows]=await Promise.all([
@@ -155,7 +205,7 @@ function createApp({pool,adminUser,adminPassword,workerId,workerToken,extraWorke
  });
  app.get('/api/dashboard',auth,async(req,res)=>res.json(viewData(await repo.dashboard(selectedWorker(req.query.worker)),req,'overview')));
  app.post('/runs',auth,csrf,async(req,res)=>{if(!enrolled.has(req.body.worker_id))throw err('Unknown or unenrolled worker',400);await repo.createRun(req.body,adminUser);res.redirect('/?worker='+encodeURIComponent(req.body.worker_id));});
- app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect('/?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));});
+ app.post('/runs/:id/state',auth,csrf,async(req,res)=>{await repo.command(req.params.id,req.body.desired_state,adminUser,req.body.confirm_real);res.redirect((req.body.return_to==='workers'?'/workers':'/')+'?worker='+encodeURIComponent(selectedWorker(req.body.selected_worker)));});
  app.use((req,res)=>res.status(404).send('Not found'));
  app.use((e,req,res,next)=>{
   const status=e.status||500;
