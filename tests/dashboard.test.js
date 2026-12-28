@@ -256,3 +256,73 @@ test('Replay routes require authentication and CSRF, validate date ranges and re
   assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
  }finally{await pool.end();}
 });
+
+test('managed worker launch provisions Moses beside two existing runs without a new manually entered token',async()=>{
+ const {createHmac}=require('node:crypto');
+ const secondary='additional-test-token-with-32-characters';
+ const {app,pool}=setup({'mt5-02':secondary});
+ try{
+  await request(app).get('/workers').expect(302);
+  await heartbeat(app,online).expect(200);
+  await request(app).post('/api/worker/mt5-02/heartbeat').set('Authorization','Bearer '+secondary).send(online).expect(200);
+  const {a,csrf}=await login(app);
+  const base={csrf,symbol:'XAUUSDm',mode:'signals'};
+  await a.post('/runs').type('form').send({...base,worker_id:'mt5-01',strategy_version_id:'lowkey_v1'}).expect(302);
+  await a.post('/runs').type('form').send({...base,worker_id:'mt5-02',strategy_version_id:'sniper_v1'}).expect(302);
+  const launch={csrf,parent:'mt5-01',strategy:'moses_2024_v1'};
+  await a.post('/workers/launch').type('form').send({...launch,csrf:'bad'}).expect(403);
+  await a.post('/workers/launch').type('form').send(launch).expect(409); // legacy agent incapable
+  await heartbeat(app,{...online,managed_slots_v1:true}).expect(200);
+  await a.post('/workers/launch').type('form').send(launch).expect(302);
+  await a.post('/workers/launch').type('form').send(launch).expect(409);
+  const host=(await heartbeat(app,{...online,managed_slots_v1:true}).expect(200)).body;
+  assert.equal(host.managed_slots.length,1);
+  const id=host.managed_slots[0].id;assert.equal(id,'mt5-01__slot2');
+  assert.equal(host.managed_slots[0].login,account.login);assert.equal(host.managed_slots[0].token,undefined);
+  const childToken=createHmac('sha256',token).update('soros-slot-v1:'+id).digest('hex');
+  const child=(body,secret=childToken)=>request(app).post('/api/worker/'+id+'/heartbeat').set('Authorization','Bearer '+secret).send(body);
+  await child(online,token).expect(401); // parent credential is not a slot credential
+  await child({...online,account:{...account,mode:2},real_armed:true}).expect(200);
+  assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,2);
+  const w=(await pool.query('SELECT * FROM workers WHERE id=$1',[id])).rows[0];assert.equal(w.online,false);assert.equal(w.real_armed,false);
+  await child(online).expect(200);
+  const response=(await child(online).expect(200)).body;
+  assert.equal(response.run.strategy_version_id,'moses_2024_v1');assert.equal(response.run.mode,'signals');
+  assert.equal((await pool.query("SELECT * FROM bot_runs WHERE actual_state<>'stopped'")).rowCount,3);
+  const html=(await a.get('/workers').expect(200)).text;assert.match(html,/mt5-01__slot2/);assert.match(html,/moses_2024_v1/);
+  assert.doesNotMatch(html,new RegExp(childToken));
+  // stop managed run and verify it cannot be reassigned into demo/real execution
+  await a.post('/runs/'+response.run.id+'/state').type('form').send({csrf,desired_state:'stopped',return_to:'workers'}).expect(302);
+  await child({...online,run:{id:response.run.id,state:'stopped',drained:true}}).expect(200);
+  const params={...base,worker_id:id,strategy_version_id:'sniper_v1',risk_money:10,max_lots:.01,max_spread:.5,max_slippage:.1};
+  await a.post('/runs').type('form').send({...params,mode:'demo'}).expect(409);
+  await a.post('/runs').type('form').send({...params,mode:'real'}).expect(409);
+  await a.post('/workers/launch').type('form').send(launch).expect(302); // repurpose the same idle slot
+  assert.equal((await pool.query('SELECT * FROM managed_signal_slots')).rowCount,1);
+  await a.post('/workers/'+id+'/cancel').type('form').send({csrf}).expect(302);
+  await child(online).expect(200);
+  assert.equal((await pool.query("SELECT * FROM bot_runs WHERE actual_state<>'stopped'")).rowCount,2);
+ }finally{await pool.end();}
+});
+
+test('managed assignment is blocked during maintenance and cannot use another host credential',async()=>{
+ const {createHmac}=require('node:crypto');
+ const {app,pool}=setup();
+ try{
+  await heartbeat(app,{...online,managed_slots_v1:true}).expect(200);
+  const {a,csrf}=await login(app);
+  const launch={csrf,parent:'mt5-01',strategy:'moses_2024_v1'};
+  await pool.query('UPDATE system_maintenance SET active=TRUE WHERE id=1');
+  await a.post('/workers/launch').type('form').send(launch).expect(409);
+  await pool.query('UPDATE system_maintenance SET active=FALSE WHERE id=1');
+  await a.post('/workers/launch').type('form').send(launch).expect(302);
+  const id='mt5-01__slot2',secret=createHmac('sha256',token).update('soros-slot-v1:'+id).digest('hex');
+  await pool.query('UPDATE system_maintenance SET active=TRUE WHERE id=1');
+  await request(app).post('/api/worker/'+id+'/heartbeat').set('Authorization','Bearer '+secret).send(online).expect(200);
+  assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
+  const slot=(await pool.query('SELECT * FROM managed_signal_slots WHERE id=$1',[id])).rows[0];assert.equal(slot.assignment_state,'blocked');assert.equal(slot.pending_strategy,null);
+  await pool.query('UPDATE system_maintenance SET active=FALSE WHERE id=1');
+  await request(app).post('/api/worker/'+id+'/heartbeat').set('Authorization','Bearer '+secret).send(online).expect(200);
+  assert.equal((await pool.query('SELECT * FROM bot_runs')).rowCount,0);
+ }finally{await pool.end();}
+});

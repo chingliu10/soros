@@ -36,7 +36,7 @@ async function poll(){
   const response=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
   if(response.redirected||!response.ok)return;
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-  const ids=['inspector-state','system-status','worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
+  const ids=['managed-workers','inspector-state','system-status','worker-list','position-metrics','live-positions','analytics-metrics','equity-history','strategy-performance','refresh-time','worker-status','metrics','recent-activity','moses-opportunities','run-history','performance','trade-history','decision-history','execution-history'];
   for(const id of ids){
    const current=document.getElementById(id),next=doc.getElementById(id);
    // Keep an inspected log entry open rather than interrupt the user's reading.

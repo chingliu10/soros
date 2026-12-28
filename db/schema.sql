@@ -92,3 +92,24 @@ CREATE TABLE IF NOT EXISTS system_resync (
   baseline_at TIMESTAMPTZ,
   verified_at TIMESTAMPTZ
 );
+
+-- A configured machine may supervise isolated, demo-account signals-only children.
+-- These rows contain identifiers and expected account identity, never credentials.
+CREATE TABLE IF NOT EXISTS worker_slot_hosts (
+  worker_id TEXT PRIMARY KEY REFERENCES workers(id),
+  observed_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS managed_signal_slots (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT NOT NULL REFERENCES workers(id),
+  slot_number INTEGER NOT NULL CHECK(slot_number BETWEEN 2 AND 4),
+  account_login TEXT NOT NULL,
+  account_server TEXT NOT NULL,
+  account_currency TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  pending_strategy TEXT REFERENCES strategy_versions(id),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  assignment_state TEXT NOT NULL DEFAULT 'waiting',
+  detail TEXT,
+  UNIQUE(parent_id,slot_number)
+);

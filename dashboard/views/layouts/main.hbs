@@ -14,6 +14,7 @@
     <a class="brand" href="/"><span class="brand-mark">S</span><span>SOROS<small>TRADING SYSTEM</small></span></a>
     <nav>
       <a href="/?worker={{selectedWorkerId}}" class="{{#if (eq page 'overview')}}selected{{/if}}"><span>◈</span> Overview</a>
+      <a href="/workers?worker={{selectedWorkerId}}" class="{{#if (eq page 'workers')}}selected{{/if}}"><span>▦</span> Worker Manager</a>
       <a href="/strategies?worker={{selectedWorkerId}}" class="{{#if (eq page 'strategies')}}selected{{/if}}"><span>▤</span> Strategies</a>
       <a href="/inspector?worker={{selectedWorkerId}}" class="{{#if (eq page 'inspector')}}selected{{/if}}"><span>⌕</span> Strategy Inspector</a>
       <a href="/replay?worker={{selectedWorkerId}}" class="{{#if (eq page 'replay')}}selected{{/if}}"><span>▷</span> Historical Replay</a>

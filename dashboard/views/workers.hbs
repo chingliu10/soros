@@ -1,0 +1,25 @@
+<section class="panel"><div class="panel-head"><div><h2>Launch a strategy</h2><p>Use an existing registered demo machine. SOROS reuses an idle matching signal worker or provisions an isolated one automatically. No new token or command prompt.</p></div><span class="badge muted">Demo signals only</span></div>
+ <div class="inspection-two">
+  {{#each machines}}<article class="strategy-card"><div class="between"><h3>{{id}}</h3><span class="badge {{#if online}}green{{else}}red{{/if}}">{{#if online}}Online{{else}}Offline{{/if}}</span></div>
+  <p>{{mode}} · {{server}} · {{symbol}}</p><div class="system-field"><span>Managed slots allocated</span><strong>{{capacity}} / 3</strong></div>
+  <p class="small">{{#if capable}}Managed-worker supervisor available.{{else}}Managed-worker capability not received. Restart the updated machine supervisor once.{{/if}}</p>
+  {{#if ready}}<form method="post" action="/workers/launch" class="form-grid" data-confirm="Launch a demo signals-only strategy on this machine? No broker orders will be placed.">
+   <input type="hidden" name="csrf" value="{{../csrf}}"><input type="hidden" name="parent" value="{{id}}"><input type="hidden" name="selected_worker" value="{{../selectedWorkerId}}">
+   <label>Strategy<select name="strategy"><option value="moses_2024_v1">Moses 2024 V1</option><option value="lowkey_v1">Lowkey V1</option><option value="sniper_v1">Sniper V1</option></select></label>
+   <button class="button primary">Launch strategy</button>
+  </form>{{else}}<p class="notice">A connected demo machine with the updated supervisor is required.</p>{{/if}}
+  </article>{{/each}}
+ </div>
+</section>
+<section class="panel spaced" id="managed-workers"><div class="panel-head"><div><h2>All workers and strategy assignments</h2><p>Provisioning and process state update every five seconds. Stop a running strategy with Drain &amp; stop, not by killing its worker process.</p></div></div>
+ <div class="table-scroll"><table><thead><tr><th>Worker</th><th>Connection</th><th>Strategy / assignment</th><th>State</th><th>Controls</th></tr></thead><tbody>
+ {{#each workerRows}}<tr><td><a href="/?worker={{id}}">{{id}}</a><p class="small">{{#if slot}}Managed by {{slot.parent_id}} · signals only{{else}}Registered worker{{/if}}</p></td>
+ <td><span class="badge {{#if online}}green{{else}}amber{{/if}}">{{#if online}}Online{{else}}Waiting / offline{{/if}}</span></td>
+ <td>{{#if run}}{{run.strategy_version_id}} · {{run.mode}}{{else}}{{#if requested}}{{requested}} (requested){{else}}Idle{{/if}}{{/if}}
+ {{#if assignment}}<p class="small">{{assignment}}</p>{{/if}}{{#if detail}}<p class="small">{{detail}}</p>{{/if}}</td>
+ <td><span class="badge {{statusClass status}}">{{status}}</span>{{#if run}}<p class="small">Desired: {{run.desired_state}}</p>{{/if}}</td>
+ <td>{{#if run}}{{#unless (eq run.desired_state 'stopped')}}<form method="post" action="/runs/{{run.id}}/state" data-confirm="Drain this run? Existing positions stay managed until flat."><input type="hidden" name="csrf" value="{{../csrf}}"><input type="hidden" name="desired_state" value="stopped"><input type="hidden" name="return_to" value="workers"><input type="hidden" name="selected_worker" value="{{../selectedWorkerId}}"><button class="button danger compact">Drain &amp; stop</button></form>{{else}}<span class="small">Draining</span>{{/unless}}
+ {{else}}{{#if requested}}<form method="post" action="/workers/{{id}}/cancel"><input type="hidden" name="csrf" value="{{../csrf}}"><input type="hidden" name="selected_worker" value="{{../selectedWorkerId}}"><button class="button secondary compact">Cancel assignment</button></form>{{else}}<a href="/?worker={{id}}" class="button secondary compact">Open controls</a>{{/if}}{{/if}}</td></tr>
+ {{/each}}</tbody></table></div>
+ <p class="small">Managed workers cannot place broker orders. Existing manually registered execution workers keep their existing permissions. Maximum three extra slots per registered machine and seven across this deployment.</p>
+</section>

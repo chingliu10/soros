@@ -7,6 +7,7 @@ from .runtime import Lock
 from .brokers.monitoring import account_snapshot
 from .core.common import stamp
 from .strategies.registry import load_strategy
+from .managed_slots import ManagedSignalSlots,same_demo
 
 def ms():return int(time.time()*1000)
 def atomic(path,obj):
@@ -88,7 +89,7 @@ def probe(symbol,terminal):
         return account,algo
     finally:mt5.shutdown()
 class Agent:
-    def __init__(self,url,worker_id,token,symbol,root,terminal=None):
+    def __init__(self,url,worker_id,token,symbol,root,terminal=None,managed_expected=None):
         self.url=url;self.id=worker_id;self.token=token;self.symbol=symbol;self.root=Path(root);self.terminal=terminal
         self.root.mkdir(parents=True,exist_ok=True)
         self.lock=Lock(self.root/'agent.lock')
@@ -96,6 +97,10 @@ class Agent:
         self.state=read_json(self.state_path,dict(run=None,pid=None,offset=0,drained=False,last_engine=None,attempts=0))
         self.proc=None;self.account={};self.algo=False;self.online=False;self.last_probe=0;self.retry_at=0
         self.detail='Waiting for MT5';self.status='idle';self.last_ack=0;self.report_state='starting'
+        self.managed_expected=managed_expected
+        self.slots=None if managed_expected else ManagedSignalSlots(worker_id,url,token,symbol,terminal,self.root)
+        if managed_expected and self.state.get('run') and self.state['run'].get('mode')!='signals':
+            self.lock.close();raise RuntimeError('Managed signal slot contains an unexpected execution run; manual review required')
     def save(self):atomic(self.state_path,self.state)
     def paths(self,run):
         rid=str(uuid.UUID(run['id']))
@@ -116,11 +121,14 @@ class Agent:
             return False
         return is_alive(self.state.get('pid'))
     def account_matches(self,run):
+        if self.managed_expected is not None and (run.get('mode')!='signals' or not same_demo(self.account,self.managed_expected,self.symbol)):return False
         return (self.online and self.account.get('login')==run['account_login'] and
                 self.account.get('server')==run['account_server'] and self.account.get('currency')==run['account_currency'] and
                 (run['mode']=='signals' or (run['mode']=='demo' and self.account.get('mode')==0) or
                  (run['mode']=='real' and real_arm(self.account))))
     def launch(self,run):
+        if self.managed_expected is not None and (run.get('mode')!='signals' or not same_demo(self.account,self.managed_expected,self.symbol)):
+            raise RuntimeError('Managed worker is restricted to its enrolled demo signals')
         strategy=load_strategy(run['strategy_version_id'])
         if getattr(strategy,'SIGNALS_ONLY',False) and (run['mode']!='signals' or self.account.get('mode')!=0):
             raise ValueError('Lowkey supports read-only demo-account signal monitoring only')
@@ -192,6 +200,8 @@ class Agent:
         alive=self.running()
         events,offset=self.collect()
         self.update_health(alive)
+        if self.managed_expected is not None and not same_demo(self.account,self.managed_expected,self.symbol):
+            self.online=False;self.algo=False;self.detail='Managed worker waiting for its enrolled demo account'
         local=self.state.get('run')
         report=None
         if local:
@@ -203,11 +213,18 @@ class Agent:
         else:
             self.status='idle' if self.online else 'offline'
         body=dict(account=self.account,symbol=self.symbol,online=self.online,algo_allowed=self.algo,
-                  real_armed=real_arm(self.account),status=self.status,detail=self.detail,run=report,events=events)
+                  real_armed=False if self.managed_expected else real_arm(self.account),status=self.status,detail=self.detail,run=report,events=events,
+                  managed_slots_v1=self.slots is not None)
+        if self.managed_expected is not None:body['algo_allowed']=False
         result=api_call(self.url,self.id,self.token,body)
         if result.get('accepted')!=len(events):raise RuntimeError('Incomplete telemetry acknowledgement')
         self.last_ack=ms();self.state['offset']=offset;self.save()
+        if self.slots is not None:
+            try:self.slots.sync(result.get('managed_slots',[]),self.account,self.online)
+            except Exception as e:print('Managed slots unavailable:',type(e).__name__,flush=True)
         desired=result.get('run')
+        if desired and self.managed_expected is not None and desired.get('mode')!='signals':
+            self.lease('PAUSE');self.detail='Managed worker rejected an execution command';return
         if not desired:
             if local and self.state.get('drained') and not alive:
                 # Last acknowledged batch may have more rows; flush them before dropping run.
@@ -248,7 +265,7 @@ class Agent:
                     # If the dashboard is unreachable, restart a previously assigned
                     # execution worker in PAUSE only, so it can reconcile/manage.
                     local=self.state.get('run')
-                    if local and local['mode']!='signals' and not self.state.get('drained') and not self.running() and ms()>=self.retry_at and int(self.state.get('attempts',0))<3:
+                    if self.managed_expected is None and local and local['mode']!='signals' and not self.state.get('drained') and not self.running() and ms()>=self.retry_at and int(self.state.get('attempts',0))<3:
                         try:
                             self.account,self.algo=probe(self.symbol,self.terminal);self.online=True
                             self.launch(local)
@@ -259,9 +276,11 @@ class Agent:
         except KeyboardInterrupt:
             self.lease('PAUSE')
             print('Supervisor stopped; child remains in entry-paused mode to manage existing positions, if running.',flush=True)
-        finally:self.lock.close()
+        finally:
+            if self.slots is not None:self.slots.close()
+            self.lock.close()
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--env',default='worker.env');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--env',default='worker.env');p.add_argument('--managed-child',action='store_true');a=p.parse_args()
     env_file(a.env)
     url=os.getenv('SOROS_API_URL','');worker=os.getenv('SOROS_WORKER_ID','');token=os.getenv('SOROS_WORKER_TOKEN','')
     symbol=os.getenv('SOROS_SYMBOL','XAUUSDm')
@@ -271,5 +290,9 @@ def main():
         raise SystemExit('Use HTTPS for remote worker communication (HTTP permitted only on loopback)')
     if symbol not in ('XAUUSD','XAUUSDm','XAUUSDc'):raise SystemExit('Only supported XAUUSD symbols are enabled')
     root=os.getenv('SOROS_DATA_DIR') or str(Path.home()/'soros_worker'/worker)
-    Agent(url,worker,token,symbol,root,os.getenv('SOROS_TERMINAL') or None).run()
+    expected=None
+    if a.managed_child:
+        expected=dict(login=os.getenv('SOROS_SLOT_EXPECTED_LOGIN'),server=os.getenv('SOROS_SLOT_EXPECTED_SERVER'),currency=os.getenv('SOROS_SLOT_EXPECTED_CURRENCY'),symbol=symbol)
+        if not all(expected.values()):raise SystemExit('Missing expected managed demo account')
+    Agent(url,worker,token,symbol,root,os.getenv('SOROS_TERMINAL') or None,managed_expected=expected).run()
 if __name__=='__main__':main()

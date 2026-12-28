@@ -12,12 +12,12 @@
   <div class="metric"><span>Active bot runs</span><strong>{{activeCount}}</strong><div>Non-stopped runs</div></div>
   <a href="/trades?worker={{selectedWorkerId}}" class="metric metric-link"><span>Recorded trades</span><strong>{{tradeCount}}</strong><div>Latest 50 position records · View</div></a>
 </div>
-<section class="panel worker-list-panel" id="worker-list"><div class="panel-head"><div><h2>Enrolled workers</h2><p>One independent run per worker. Account metrics and bot controls refer to the selected worker.</p></div></div>
+<section class="panel worker-list-panel" id="worker-list"><div class="panel-head"><div><h2>Enrolled workers</h2><p>One independent run per worker. Add signal capacity without a new token.</p></div><a class="button secondary" href="/workers?worker={{selectedWorkerId}}">Worker Manager</a></div>
 <div class="table-scroll"><table><thead><tr><th>Worker</th><th>Connection</th><th>Account / broker</th><th>Instrument</th><th>Run</th><th>State</th></tr></thead><tbody>{{#each workerChoices}}<tr><td><a class="worker-link" href="/?worker={{id}}">{{id}}{{#if selected}} · Selected{{/if}}</a></td><td>{{#if online}}<span class="badge green">Online</span>{{else}}<span class="badge red">Offline</span>{{/if}}</td><td>{{account}} {{server}}</td><td>{{symbol}}</td><td>{{run}}</td><td><span class="badge {{statusClass state}}">{{state}}</span></td></tr>{{/each}}</tbody></table></div>
 </section>
 <div class="main-grid spaced">
   <section class="panel" id="bot-control" data-state-key="{{worker.online}}:{{worker.canTrade}}:{{active.id}}:{{active.actual_state}}:{{active.desired_state}}">
-    <div class="panel-head"><div><h2>Bot control</h2><p>Choose a reviewed strategy and execution mode.</p></div><a class="button secondary compact" href="/strategies?worker={{selectedWorkerId}}">Strategies</a></div>
+    <div class="panel-head"><div><h2>Bot control</h2><p>{{#if managedOnly}}Managed demo signal worker — no broker execution.{{else}}Choose a reviewed strategy and execution mode.{{/if}}</p></div><a class="button secondary compact" href="/strategies?worker={{selectedWorkerId}}">Strategies</a></div>
     {{#if active}}
     <div class="active-card">
       <div class="between"><h3>{{active.symbol}} / {{active.strategy_version_id}}</h3><span class="badge {{statusClass active.actual_state}}">{{active.actual_state}}</span></div>
