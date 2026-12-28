@@ -14,8 +14,12 @@ function validateAccount(w){
 }
 function normalizeRun(body,w){
  const mode=body.mode,symbol=body.symbol;
- if(!MODES.has(mode)||!SYMBOLS.has(symbol)||!['sniper_v1','lowkey_v1','moses_2024_v1'].includes(body.strategy_version_id))throw err('Select an installed strategy and supported gold symbol.');
+ if(!MODES.has(mode)||!SYMBOLS.has(symbol)||!['sniper_v1','lowkey_v1','moses_2024_v1','execution_probe_v1'].includes(body.strategy_version_id))throw err('Select an installed strategy and supported gold symbol.');
  validateAccount(w);
+ if(body.strategy_version_id==='execution_probe_v1'){
+  if(Number(w.account_mode)!==0||!['signals','demo'].includes(mode))throw err('Execution Test requires demo-account tracking or demo execution.',409);
+  if(mode==='demo'&&(num(body.risk_money)>5||num(body.max_lots)>0.01))throw err('Execution Test cap: 0.01 lots and 5 account-currency units.',409);
+ }
  if(body.strategy_version_id==='moses_2024_v1'&&(mode!=='signals'||Number(w.account_mode)!==0))throw err('Moses 2024 V1 requires demo-account signals only; no broker orders.',409);
  if(body.strategy_version_id==='lowkey_v1'&&(mode!=='signals'||Number(w.account_mode)!==0))throw err('Lowkey currently supports demo-account signals only. No orders.',409);
  if(w.symbol!==symbol && w.symbol!==null)throw err('Selected symbol does not match the worker-configured MT5 symbol.');
@@ -77,7 +81,7 @@ function repository(pool){
  }
  return {
  async dashboard(workerId){
-  const [workers,runs,events,trades,perf,decisions,snapshots,samples,mosesEvents]=await Promise.all([
+  const [workers,runs,events,trades,perf,decisions,snapshots,samples,mosesEvents,activeRuns]=await Promise.all([
    pool.query('SELECT * FROM workers ORDER BY id'),
    pool.query('SELECT * FROM bot_runs ORDER BY created_at DESC LIMIT 30'),
    pool.query("SELECT * FROM events WHERE event_type <> 'ENGINE_HEARTBEAT' ORDER BY occurred_at DESC LIMIT 60"),
@@ -86,9 +90,10 @@ function repository(pool){
    pool.query("SELECT * FROM events WHERE event_type='BAR_DECISION' ORDER BY occurred_at DESC LIMIT 50"),
    pool.query('SELECT * FROM worker_account_snapshots WHERE worker_id=$1',[workerId]),
    pool.query('SELECT s.* FROM account_equity_samples s JOIN workers w ON w.account_login=s.account_login AND w.account_server=s.account_server AND w.account_mode=s.account_mode AND w.account_currency=s.currency WHERE w.id=$1 ORDER BY s.sample_time DESC LIMIT 180',[workerId]),
-   pool.query("SELECT * FROM events WHERE event_type='MOSES_OPPORTUNITY' AND worker_id=$1 ORDER BY occurred_at DESC LIMIT 50",[workerId])
+   pool.query("SELECT * FROM events WHERE event_type='MOSES_OPPORTUNITY' AND worker_id=$1 ORDER BY occurred_at DESC LIMIT 50",[workerId]),
+   pool.query("SELECT * FROM bot_runs WHERE actual_state<>'stopped'")
   ]);
-  return {workers:workers.rows,runs:runs.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows,mosesEvents:mosesEvents.rows,snapshot:snapshots.rows[0]||null,samples:samples.rows.reverse()};
+  return {workers:workers.rows,runs:runs.rows,activeRuns:activeRuns.rows,events:events.rows,trades:trades.rows,performance:perf.rows,decisions:decisions.rows,mosesEvents:mosesEvents.rows,snapshot:snapshots.rows[0]||null,samples:samples.rows.reverse()};
  },
  async managedSlots(){return (await pool.query('SELECT * FROM managed_signal_slots ORDER BY parent_id,slot_number')).rows;},
  async capableHosts(){return (await pool.query('SELECT * FROM worker_slot_hosts')).rows;},
@@ -96,7 +101,7 @@ function repository(pool){
  async allocateSlot(parentId,strategy,actor,reserved){
   return tx(async c=>{
    await gate(c);
-   if(!['sniper_v1','lowkey_v1','moses_2024_v1'].includes(strategy))throw err('Unknown strategy.',400);
+   if(!['sniper_v1','lowkey_v1','moses_2024_v1','execution_probe_v1'].includes(strategy))throw err('Unknown strategy.',400);
    if(!/^[a-zA-Z0-9_-]{1,40}$/.test(parentId))throw err('Host ID is not eligible for managed slots.',409);
    const parent=(await c.query('SELECT * FROM workers WHERE id=$1 FOR UPDATE',[parentId])).rows[0];
    validateAccount(parent);
