@@ -180,3 +180,35 @@ test('Moses 2024 signals only on assigned demo: registration, event relay, execu
   const overview=await a.get('/').expect(200);assert.match(overview.text,/Moses 2024 opportunities/);assert.match(overview.text,/CANDIDATE/);
  }finally{await pool.end();}
 });
+
+test('system manager is authenticated, has a separate maintenance gate and resync verifies a new snapshot',async()=>{
+ const {app,pool}=setup();
+ try{
+  await request(app).get('/system').expect(302);
+  const {a,csrf}=await login(app);
+  const s=await a.get('/system').expect(200);assert.match(s.text,/System Manager/);assert.match(s.text,/Resync MT5/);
+  await a.post('/system/resync').type('form').send({csrf:'bad'}).expect(403);
+  await a.post('/system/update').type('form').send({csrf,action:'execute'}).expect(400);
+  const before=new Date(Date.now()-1000).toISOString();
+  const snapshot=t=>({...online,account:{...account,observed_at:t,position_count:0,positions:[],floating_profit:0}});
+  await heartbeat(app,snapshot(before)).expect(200);
+  await a.post('/system/resync').type('form').send({csrf,worker:'mt5-01'}).expect(302);
+  assert.match((await a.get('/system').expect(200)).text,/Waiting for fresh snapshot/);
+  await heartbeat(app,snapshot(before)).expect(200);
+  assert.match((await a.get('/system').expect(200)).text,/Waiting for fresh snapshot/);
+  await new Promise(r=>setTimeout(r,10));
+  await heartbeat(app,snapshot(new Date().toISOString())).expect(200);
+  assert.match((await a.get('/system').expect(200)).text,/Verified at/);
+  assert.ok((await pool.query('SELECT verified_at FROM system_resync')).rows[0].verified_at);
+  const {acquireMaintenance,releaseMaintenance,updateEligibility}=require('../manager/manager');
+  assert.equal(updateEligibility(['dashboard/views/layouts/main.hbs','dashboard/public/app.js']),true);
+  assert.equal(updateEligibility(['engine/soros_engine/agent.py']),false);
+  assert.equal(updateEligibility(['db/schema.sql']),false);
+  await acquireMaintenance(pool);
+  const b={csrf,worker_id:'mt5-01',strategy_version_id:'sniper_v1',symbol:'XAUUSDm',mode:'signals'};
+  await a.post('/runs').type('form').send(b).expect(409);
+  await releaseMaintenance(pool);
+  await a.post('/runs').type('form').send(b).expect(302);
+  await assert.rejects(acquireMaintenance(pool),/Stop and drain/);
+ }finally{await pool.end();}
+});
