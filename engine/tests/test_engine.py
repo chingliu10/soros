@@ -79,6 +79,24 @@ class Tests(unittest.TestCase):
             self.assertEqual(lowkey_signals.control_action(p,'r'),'PAUSE')
             ac.trade_mode=2
             with self.assertRaises(runtime.SafetyStop):lowkey_signals.verify_demo(mt5,a)
+    def test_drain_unlaunched_tracking_without_launching_old_strategy(self):
+        from soros_engine.agent import Agent
+        import uuid
+        with tempfile.TemporaryDirectory() as d:
+            a=Agent('http://127.0.0.1:4080','mt5-01','a'*32,'XAUUSDm',d)
+            try:
+                r=dict(id=str(uuid.uuid4()),mode='signals',strategy_version_id='execution_probe_v1',
+                    symbol='XAUUSDm',account_login='1',account_server='demo',account_currency='USD',desired_state='stopped')
+                a.account=dict(login='1',server='demo',mode=0,currency='USD');a.online=True
+                a.adopt_run(r)
+                with patch.object(a,'running',return_value=False),patch.object(a,'update_health'),patch.object(a,'launch') as launch,patch('soros_engine.agent.api_call',return_value={'accepted':0,'run':r}) as api:
+                    a.cycle()
+                    self.assertTrue(a.state['drained'])
+                    launch.assert_not_called()
+                    a.cycle()
+                    self.assertEqual(api.call_args.args[3]['run']['state'],'stopped')
+                    self.assertIn('execution_probe_v1',api.call_args.args[3]['supported_strategies'])
+            finally:a.lock.close()
     def test_legacy_execution(self):
         runtime.tests()
 if __name__=='__main__':unittest.main()
